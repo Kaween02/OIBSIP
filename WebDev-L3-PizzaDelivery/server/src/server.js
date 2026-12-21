@@ -2,13 +2,19 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
+import cookieParser from "cookie-parser";
+import morgan from "morgan";
 import mongoose from "mongoose";
 import { connectDB } from "./config/db.js";
+import authRoutes from "./routes/authRoutes.js";
+import adminAuthRoutes from "./routes/adminAuthRoutes.js";
+import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
 
 const PORT = process.env.PORT || 5000;
 const CLIENT_URL = process.env.CLIENT_URL || "http://localhost:5173";
+const isDevelopment = process.env.NODE_ENV === "development";
 
 app.use(helmet());
 app.use(
@@ -18,6 +24,11 @@ app.use(
   })
 );
 app.use(express.json());
+app.use(cookieParser());
+
+if (isDevelopment) {
+  app.use(morgan("dev"));
+}
 
 app.get("/api/health", (_req, res) => {
   res.status(200).json({
@@ -28,8 +39,18 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
+app.use("/api/auth", authRoutes);
+app.use("/api/admin/auth", adminAuthRoutes);
+
+app.use(notFoundHandler);
+app.use(errorHandler);
+
 async function start() {
   try {
+    if (!process.env.JWT_SECRET || !process.env.JWT_SECRET.trim()) {
+      throw new Error("JWT_SECRET is missing. Set JWT_SECRET in server/.env.");
+    }
+
     await connectDB();
 
     app.listen(PORT, () => {
