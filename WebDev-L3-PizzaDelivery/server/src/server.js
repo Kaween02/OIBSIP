@@ -11,6 +11,9 @@ import adminAuthRoutes from "./routes/adminAuthRoutes.js";
 import pizzaRoutes from "./routes/pizzaRoutes.js";
 import inventoryRoutes from "./routes/inventoryRoutes.js";
 import adminInventoryRoutes from "./routes/adminInventoryRoutes.js";
+import paymentRoutes from "./routes/paymentRoutes.js";
+import orderRoutes from "./routes/orderRoutes.js";
+import adminOrderRoutes from "./routes/adminOrderRoutes.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -47,6 +50,9 @@ app.use("/api/admin/auth", adminAuthRoutes);
 app.use("/api/pizzas", pizzaRoutes);
 app.use("/api/inventory", inventoryRoutes);
 app.use("/api/admin/inventory", adminInventoryRoutes);
+app.use("/api/payment", paymentRoutes);
+app.use("/api/orders", orderRoutes);
+app.use("/api/admin/orders", adminOrderRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
