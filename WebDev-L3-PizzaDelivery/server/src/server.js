@@ -2,6 +2,8 @@ import "dotenv/config";
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
+import mongoose from "mongoose";
+import { connectDB } from "./config/db.js";
 
 const app = express();
 
@@ -21,10 +23,22 @@ app.get("/api/health", (_req, res) => {
   res.status(200).json({
     status: "ok",
     service: "slice-and-craft-api",
+    db: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
     timestamp: new Date().toISOString(),
   });
 });
 
-app.listen(PORT, () => {
-  console.log(`Slice & Craft API is running on http://localhost:${PORT}`);
-});
+async function start() {
+  try {
+    await connectDB();
+
+    app.listen(PORT, () => {
+      console.log(`Slice & Craft API is running on http://localhost:${PORT}`);
+    });
+  } catch (error) {
+    console.error(`Failed to start Slice & Craft API: ${error.message}`);
+    process.exit(1);
+  }
+}
+
+start();
