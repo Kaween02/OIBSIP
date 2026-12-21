@@ -8,6 +8,9 @@ import mongoose from "mongoose";
 import { connectDB } from "./config/db.js";
 import authRoutes from "./routes/authRoutes.js";
 import adminAuthRoutes from "./routes/adminAuthRoutes.js";
+import pizzaRoutes from "./routes/pizzaRoutes.js";
+import inventoryRoutes from "./routes/inventoryRoutes.js";
+import adminInventoryRoutes from "./routes/adminInventoryRoutes.js";
 import { notFoundHandler, errorHandler } from "./middleware/errorHandler.js";
 
 const app = express();
@@ -41,6 +44,9 @@ app.get("/api/health", (_req, res) => {
 
 app.use("/api/auth", authRoutes);
 app.use("/api/admin/auth", adminAuthRoutes);
+app.use("/api/pizzas", pizzaRoutes);
+app.use("/api/inventory", inventoryRoutes);
+app.use("/api/admin/inventory", adminInventoryRoutes);
 
 app.use(notFoundHandler);
 app.use(errorHandler);
