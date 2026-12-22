@@ -2,11 +2,11 @@ import mongoose from "mongoose";
 import { InventoryItem, Pizza } from "../models/index.js";
 import { computePizzaOrderable } from "./inventoryStatus.js";
 
-// All money values are INR.
+// All money values are LKR.
 export const SIZE_MULTIPLIERS = { Small: 0.85, Medium: 1, Large: 1.25 };
-export const GST_RATE = 0.05;
-export const FREE_DELIVERY_THRESHOLD = 499;
-export const STANDARD_DELIVERY_FEE = 40;
+export const TAX_RATE = 0.05;
+export const FREE_DELIVERY_THRESHOLD = 3000;
+export const STANDARD_DELIVERY_FEE = 300;
 
 const MAX_LINE_ITEMS = 20;
 const MAX_QTY_PER_ITEM = 20;
@@ -227,7 +227,7 @@ export async function buildValidatedOrderPayload(rawItems) {
     subtotal += item.unitPrice * item.qty;
   }
 
-  const tax = Math.round(subtotal * GST_RATE);
+  const tax = Math.round(subtotal * TAX_RATE);
   const deliveryFee = subtotal >= FREE_DELIVERY_THRESHOLD ? 0 : STANDARD_DELIVERY_FEE;
   const totalAmount = subtotal + tax + deliveryFee;
 

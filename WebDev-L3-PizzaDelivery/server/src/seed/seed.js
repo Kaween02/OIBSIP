@@ -14,7 +14,7 @@ const REQUIRED_ENV_KEYS = [
 ];
 
 // ---------------------------------------------------------------------------
-// Seed data (all prices in INR)
+// Seed data (all prices in LKR)
 // ---------------------------------------------------------------------------
 
 const INVENTORY_ITEMS = [
@@ -22,35 +22,35 @@ const INVENTORY_ITEMS = [
   {
     name: "Classic Hand-Tossed",
     category: "base",
-    price: 149,
+    price: 450,
     stock: 60,
     description: "Hand-stretched dough, baked golden in the wood-fired oven.",
   },
   {
     name: "Thin Crust",
     category: "base",
-    price: 159,
+    price: 500,
     stock: 50,
     description: "Crisp, light crust with a charred edge.",
   },
   {
     name: "Deep Dish Pan",
     category: "base",
-    price: 189,
+    price: 600,
     stock: 40,
     description: "Thick, buttery pan crust with a soft centre.",
   },
   {
     name: "Cheese Burst",
     category: "base",
-    price: 219,
+    price: 700,
     stock: 35,
     description: "Hand-tossed crust filled with a molten cheese core.",
   },
   {
     name: "Gluten-Free Crust",
     category: "base",
-    price: 229,
+    price: 750,
     stock: 21,
     description: "Stone-baked gluten-free crust with a nutty finish.",
   },
@@ -59,35 +59,35 @@ const INVENTORY_ITEMS = [
   {
     name: "Classic San Marzano Marinara",
     category: "sauce",
-    price: 49,
+    price: 150,
     stock: 80,
     description: "Slow-cooked San Marzano tomatoes, garlic and basil.",
   },
   {
     name: "Spicy BBQ",
     category: "sauce",
-    price: 59,
+    price: 180,
     stock: 55,
     description: "Smoky barbecue sauce with a gentle chilli kick.",
   },
   {
     name: "Creamy Garlic",
     category: "sauce",
-    price: 59,
+    price: 180,
     stock: 45,
     description: "Roasted garlic in a smooth cream base.",
   },
   {
     name: "Basil Pesto",
     category: "sauce",
-    price: 79,
+    price: 250,
     stock: 40,
     description: "Fresh basil, pine nuts and parmesan.",
   },
   {
     name: "Zesty Buffalo",
     category: "sauce",
-    price: 69,
+    price: 200,
     stock: 42,
     description: "Tangy hot buffalo sauce with a bright finish.",
   },
@@ -96,28 +96,28 @@ const INVENTORY_ITEMS = [
   {
     name: "Mozzarella Blend",
     category: "cheese",
-    price: 79,
+    price: 250,
     stock: 75,
     description: "Stretchy, milky mozzarella that melts evenly.",
   },
   {
     name: "Aged Cheddar",
     category: "cheese",
-    price: 89,
+    price: 290,
     stock: 45,
     description: "Sharp, matured cheddar for a bold bite.",
   },
   {
     name: "Parmesan",
     category: "cheese",
-    price: 99,
+    price: 350,
     stock: 38,
     description: "Aged parmesan with a salty, savoury depth.",
   },
   {
     name: "Vegan Mozzarella",
     category: "cheese",
-    price: 109,
+    price: 390,
     stock: 18,
     description: "Plant-based mozzarella that melts just like dairy.",
   },
@@ -126,56 +126,56 @@ const INVENTORY_ITEMS = [
   {
     name: "Bell Peppers",
     category: "vegetable",
-    price: 29,
+    price: 90,
     stock: 65,
     description: "Sweet tricolour peppers, sliced fresh.",
   },
   {
     name: "Mushrooms",
     category: "vegetable",
-    price: 39,
+    price: 140,
     stock: 55,
     description: "Earthy button mushrooms, sautéed until golden.",
   },
   {
     name: "Red Onions",
     category: "vegetable",
-    price: 25,
+    price: 80,
     stock: 70,
     description: "Crisp red onion rings with a sweet finish.",
   },
   {
     name: "Black Olives",
     category: "vegetable",
-    price: 45,
+    price: 160,
     stock: 21,
     description: "Pitted black olives, sliced.",
   },
   {
     name: "Jalapeños",
     category: "vegetable",
-    price: 35,
+    price: 120,
     stock: 50,
     description: "Fiery jalapeño slices for heat lovers.",
   },
   {
     name: "Sweet Corn",
     category: "vegetable",
-    price: 29,
+    price: 100,
     stock: 60,
     description: "Juicy golden corn kernels.",
   },
   {
     name: "Fresh Spinach",
     category: "vegetable",
-    price: 35,
+    price: 120,
     stock: 48,
     description: "Tender baby spinach leaves.",
   },
   {
     name: "Cherry Tomatoes",
     category: "vegetable",
-    price: 39,
+    price: 130,
     stock: 52,
     description: "Halved cherry tomatoes, sweet and bright.",
   },
@@ -188,7 +188,7 @@ const PIZZAS = [
     category: "Best Sellers",
     description:
       "San Marzano marinara, mozzarella blend and sweet cherry tomatoes on a thin, wood-fired crust.",
-    price: 399,
+    price: 1450,
     isFeaturedHero: true,
     recipe: [
       ["base", "Thin Crust"],
@@ -203,7 +203,7 @@ const PIZZAS = [
     category: "Best Sellers",
     description:
       "Mozzarella, aged cheddar, parmesan and vegan mozzarella melted over marinara in a deep dish pan.",
-    price: 499,
+    price: 1950,
     isFeaturedHero: true,
     recipe: [
       ["base", "Deep Dish Pan"],
@@ -220,7 +220,7 @@ const PIZZAS = [
     category: "Vegetarian",
     description:
       "Basil pesto, mozzarella, bell peppers, mushrooms and cherry tomatoes on a hand-tossed crust.",
-    price: 449,
+    price: 1750,
     isFeaturedHero: false,
     recipe: [
       ["base", "Classic Hand-Tossed"],
@@ -237,7 +237,7 @@ const PIZZAS = [
     category: "Vegetarian",
     description:
       "Zesty buffalo sauce, vegan mozzarella, jalapeños and sweet corn on a crisp thin crust.",
-    price: 429,
+    price: 1650,
     isFeaturedHero: false,
     recipe: [
       ["base", "Thin Crust"],
@@ -253,7 +253,7 @@ const PIZZAS = [
     category: "Vegetarian",
     description:
       "Gluten-free crust with marinara, vegan mozzarella, black olives, cherry tomatoes and red onions.",
-    price: 479,
+    price: 2150,
     isFeaturedHero: false,
     recipe: [
       ["base", "Gluten-Free Crust"],
@@ -270,7 +270,7 @@ const PIZZAS = [
     category: "Meat Lovers",
     description:
       "Tandoori chicken, spicy BBQ sauce, aged cheddar and red onions on a hand-tossed base.",
-    price: 549,
+    price: 2350,
     isFeaturedHero: true,
     recipe: [
       ["base", "Classic Hand-Tossed"],
@@ -285,7 +285,7 @@ const PIZZAS = [
     category: "Signature",
     description:
       "Creamy garlic sauce, parmesan, mushrooms and fresh spinach in a cheese-burst crust.",
-    price: 529,
+    price: 2450,
     isFeaturedHero: false,
     recipe: [
       ["base", "Cheese Burst"],
@@ -301,7 +301,7 @@ const PIZZAS = [
     category: "Signature",
     description:
       "Loaded chicken and pepperoni over spicy BBQ, aged cheddar, red onions and jalapeños in a cheese-burst crust.",
-    price: 599,
+    price: 2650,
     isFeaturedHero: false,
     recipe: [
       ["base", "Cheese Burst"],
@@ -352,7 +352,11 @@ async function upsertInventoryItem(item) {
   await InventoryItem.updateOne(
     { category: item.category, name: item.name },
     {
-      $set: { price: item.price, description: item.description },
+      $set: {
+        category: item.category,
+        price: item.price,
+        description: item.description,
+      },
       $setOnInsert: {
         stock: item.stock,
         lowStockThreshold: 20,

@@ -72,6 +72,68 @@ export function buildVerificationEmail({ name, verifyUrl }) {
   };
 }
 
+export function buildLowStockAlertEmail({
+  items = [],
+  dashboardUrl,
+  triggeredBy = "cron",
+}) {
+  const cellBase = `padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:14px;`;
+
+  const rowsHtml = items
+    .map(
+      (item) =>
+        `<tr>` +
+        `<td style="${cellBase}color:${BRAND.charcoal};">${escapeHtml(item.name)}</td>` +
+        `<td style="${cellBase}color:${BRAND.muted};">${escapeHtml(item.category)}</td>` +
+        `<td style="${cellBase}color:${BRAND.charcoal};text-align:right;">${escapeHtml(item.stock)}</td>` +
+        `<td style="${cellBase}color:${BRAND.muted};text-align:right;">${escapeHtml(item.threshold)}</td>` +
+        `</tr>`
+    )
+    .join("");
+
+  const headCell =
+    `padding:8px 12px;font-size:12px;letter-spacing:0.04em;text-transform:uppercase;` +
+    `color:${BRAND.muted};border-bottom:1px solid ${BRAND.border};`;
+
+  const introHtml =
+    `<p style="${BODY_TEXT_STYLE}">These ingredients are below their low-stock level and need restocking.</p>` +
+    `<table style="width:100%;border-collapse:collapse;margin:0 0 8px;">` +
+    `<thead><tr>` +
+    `<th style="${headCell}text-align:left;">Item</th>` +
+    `<th style="${headCell}text-align:left;">Category</th>` +
+    `<th style="${headCell}text-align:right;">Stock</th>` +
+    `<th style="${headCell}text-align:right;">Alert level</th>` +
+    `</tr></thead><tbody>${rowsHtml}</tbody></table>`;
+
+  const lines = items
+    .map(
+      (item) =>
+        `- ${item.name} (${item.category}): stock ${item.stock}, alert level ${item.threshold}`
+    )
+    .join("\n");
+
+  const count = items.length;
+
+  return {
+    subject: `Low stock alert - ${count} item${count === 1 ? "" : "s"} need restocking`,
+    html: buildLayout({
+      heading: "Low stock alert",
+      introHtml,
+      ctaLabel: "Open Inventory",
+      ctaUrl: dashboardUrl,
+      noteHtml: `Triggered by: ${escapeHtml(
+        triggeredBy
+      )}. You will not get another email for the same item until the cooldown ends or stock is restocked.`,
+    }),
+    text:
+      `Low stock alert\n\n` +
+      `These ingredients are below their low-stock level:\n\n` +
+      `${lines}\n\n` +
+      `Open the admin inventory to restock: ${dashboardUrl}\n\n` +
+      `- The Slice & Craft team`,
+  };
+}
+
 export function buildPasswordResetEmail({ name, resetUrl }) {
   const safeName = escapeHtml(name);
 

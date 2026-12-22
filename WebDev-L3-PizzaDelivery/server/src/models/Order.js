@@ -96,23 +96,37 @@ const paymentSchema = new mongoose.Schema(
   {
     provider: {
       type: String,
-      default: "razorpay",
+      enum: ["payhere"],
+      default: "payhere",
     },
-    razorpayOrderId: {
+    gatewayOrderId: {
       type: String,
       default: null,
     },
-    razorpayPaymentId: {
+    gatewayPaymentId: {
       type: String,
       default: null,
     },
-    razorpaySignature: {
+    method: {
       type: String,
       default: null,
+    },
+    statusCode: {
+      type: String,
+      default: null,
+    },
+    statusMessage: {
+      type: String,
+      default: null,
+    },
+    md5sig: {
+      type: String,
+      default: null,
+      select: false,
     },
     status: {
       type: String,
-      enum: ["pending", "paid", "failed"],
+      enum: ["pending", "paid", "failed", "cancelled", "chargedback"],
       default: "pending",
     },
     paidAt: {
@@ -187,6 +201,10 @@ const orderSchema = new mongoose.Schema(
       type: Number,
       required: [true, "Total amount is required"],
       min: [0, "Total amount cannot be negative"],
+    },
+    currency: {
+      type: String,
+      default: "LKR",
     },
     payment: {
       type: paymentSchema,

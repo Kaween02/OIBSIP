@@ -1,9 +1,19 @@
 import { z } from "zod";
 import { Order } from "../models/index.js";
+import { emitOrderStatusUpdated } from "../config/socket.js";
 import { escapeRegex } from "../utils/inventoryStatus.js";
 
 const STATUS_VALUES = ["Order Received", "In Kitchen", "Sent to Delivery"];
-const PAYMENT_STATUS_VALUES = ["pending", "paid", "failed"];
+const PAYMENT_STATUS_VALUES = [
+  "pending",
+  "paid",
+  "failed",
+  "cancelled",
+  "chargedback",
+];
+
+// Never expose the payment signature in admin order lists.
+const PAYMENT_SELECT = "-payment.md5sig";
 
 export const updateOrderStatusSchema = z.object({
   status: z.enum(STATUS_VALUES, {
@@ -50,7 +60,7 @@ export async function listOrders(req, res, next) {
       Order.find(filter)
         .sort({ createdAt: -1 })
         .populate("user", "name email")
-        .select("-payment.razorpaySignature")
+        .select(PAYMENT_SELECT)
         .lean(),
       // Global counts per status, so dashboard badges stay accurate under filters.
       Order.aggregate([
@@ -96,7 +106,7 @@ export async function updateOrderStatus(req, res, next) {
   try {
     const { status } = req.body;
 
-    const order = await Order.findById(req.params.id);
+    const order = await Order.findById(req.params.id).select(PAYMENT_SELECT);
 
     if (!order) {
       return res.status(404).json({ message: "Order not found." });
@@ -119,8 +129,7 @@ export async function updateOrderStatus(req, res, next) {
       await order.save();
     }
 
-    // TODO (Commit 6): emit Socket.io 'order-status-updated' to
-    // order:<id>, user:<userId>, admin:ops
+    emitOrderStatusUpdated(order);
 
     return res
       .status(200)

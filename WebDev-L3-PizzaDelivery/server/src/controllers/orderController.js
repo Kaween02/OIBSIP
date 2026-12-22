@@ -1,7 +1,7 @@
 import { Order } from "../models/index.js";
 
-// Never expose the Razorpay signature to customers.
-const PAYMENT_OMIT = "-payment.razorpaySignature";
+// Never expose the payment signature to customers.
+const PAYMENT_OMIT = "-payment.md5sig";
 
 // GET /api/orders/my
 export async function listMyOrders(req, res, next) {

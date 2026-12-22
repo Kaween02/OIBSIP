@@ -92,13 +92,22 @@ function isTransactionUnsupportedError(error) {
   );
 }
 
-function buildClaimUpdate(razorpayPaymentId, razorpaySignature) {
+function buildClaimUpdate({
+  gatewayPaymentId,
+  md5sig,
+  method,
+  statusCode,
+  statusMessage,
+}) {
   return {
     $set: {
       stockDeducted: true,
       "payment.status": "paid",
-      "payment.razorpayPaymentId": razorpayPaymentId,
-      "payment.razorpaySignature": razorpaySignature,
+      "payment.gatewayPaymentId": gatewayPaymentId,
+      "payment.md5sig": md5sig,
+      "payment.method": method ?? null,
+      "payment.statusCode": statusCode,
+      "payment.statusMessage": statusMessage ?? null,
       "payment.paidAt": new Date(),
     },
   };
@@ -120,8 +129,11 @@ async function rollbackClaim(orderId) {
       $set: { stockDeducted: false, "payment.status": "pending" },
       $unset: {
         "payment.paidAt": "",
-        "payment.razorpayPaymentId": "",
-        "payment.razorpaySignature": "",
+        "payment.gatewayPaymentId": "",
+        "payment.md5sig": "",
+        "payment.method": "",
+        "payment.statusCode": "",
+        "payment.statusMessage": "",
       },
     }
   );
@@ -134,12 +146,21 @@ async function rollbackClaim(orderId) {
 async function confirmWithoutTransaction({
   order,
   requirements,
-  razorpayPaymentId,
-  razorpaySignature,
+  gatewayPaymentId,
+  md5sig,
+  method,
+  statusCode,
+  statusMessage,
 }) {
   const claimed = await Order.findOneAndUpdate(
     { _id: order._id, stockDeducted: false },
-    buildClaimUpdate(razorpayPaymentId, razorpaySignature),
+    buildClaimUpdate({
+      gatewayPaymentId,
+      md5sig,
+      method,
+      statusCode,
+      statusMessage,
+    }),
     { returnDocument: "after" }
   );
 
@@ -193,8 +214,11 @@ async function confirmWithoutTransaction({
  */
 export async function confirmPaidOrderAndDeductStock({
   orderId,
-  razorpayPaymentId,
-  razorpaySignature,
+  gatewayPaymentId,
+  md5sig,
+  method = null,
+  statusCode = "2",
+  statusMessage = null,
 }) {
   const order = await Order.findById(orderId);
 
@@ -208,6 +232,13 @@ export async function confirmPaidOrderAndDeductStock({
   }
 
   const requirements = await aggregateInventoryRequirements(order.items);
+  const claimFields = {
+    gatewayPaymentId,
+    md5sig,
+    method,
+    statusCode,
+    statusMessage,
+  };
 
   // ---------------------------------------------------------------------
   // Path 1: multi-document transaction (replica set / Atlas).
@@ -221,7 +252,7 @@ export async function confirmPaidOrderAndDeductStock({
       // Atomically claim the order so two requests cannot both process it.
       const claimed = await Order.findOneAndUpdate(
         { _id: order._id, stockDeducted: false },
-        buildClaimUpdate(razorpayPaymentId, razorpaySignature),
+        buildClaimUpdate(claimFields),
         { returnDocument: "after", session }
       );
 
@@ -270,8 +301,7 @@ export async function confirmPaidOrderAndDeductStock({
     return confirmWithoutTransaction({
       order,
       requirements,
-      razorpayPaymentId,
-      razorpaySignature,
+      ...claimFields,
     });
   }
 

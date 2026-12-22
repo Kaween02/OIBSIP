@@ -1,9 +1,13 @@
 import { z } from "zod";
 import { Order } from "../models/index.js";
 import {
-  getRazorpayClient,
-  verifyRazorpaySignature,
-} from "../config/razorpay.js";
+  buildPayHereCheckoutPayload,
+  formatPayHereAmount,
+  getPayHereConfig,
+  verifyNotifySignature,
+} from "../config/payhere.js";
+import { emitNewOrder, emitOrderPaymentUpdate } from "../config/socket.js";
+import { runLowStockCheck } from "../jobs/lowStockJob.js";
 import { generateOrderNumber } from "../utils/orderNumber.js";
 import { buildValidatedOrderPayload } from "../utils/pricing.js";
 import { confirmPaidOrderAndDeductStock } from "../utils/inventoryDeduction.js";
@@ -36,7 +40,11 @@ const customItemSchema = z.object({
     baseId: objectIdString,
     sauceId: objectIdString,
     cheeseId: objectIdString,
-    vegetableIds: z.array(objectIdString).max(8, "Choose at most 8 vegetables.").optional().default([]),
+    vegetableIds: z
+      .array(objectIdString)
+      .max(8, "Choose at most 8 vegetables.")
+      .optional()
+      .default([]),
   }),
 });
 
@@ -62,17 +70,19 @@ export const createOrderSchema = z.object({
   }),
 });
 
-export const verifyPaymentSchema = z.object({
-  orderId: objectIdString,
-  razorpay_order_id: z.string().trim().min(1, "razorpay_order_id is required."),
-  razorpay_payment_id: z.string().trim().min(1, "razorpay_payment_id is required."),
-  razorpay_signature: z.string().trim().min(1, "razorpay_signature is required."),
-});
-
 export const markFailedSchema = z.object({
   orderId: objectIdString,
+  status: z.enum(["cancelled", "failed"]).optional().default("cancelled"),
   reason: z.string().trim().max(300, "Reason is too long.").optional(),
 });
+
+function readField(source, key) {
+  const value = source?.[key];
+  if (value === undefined || value === null) {
+    return "";
+  }
+  return String(value).trim();
+}
 
 // POST /api/payment/create-order
 export async function createOrder(req, res, next) {
@@ -80,18 +90,20 @@ export async function createOrder(req, res, next) {
     // Rebuild every line and total from the database (never trust the client).
     const payload = await buildValidatedOrderPayload(req.body.items);
 
-    // Fail fast with 503 if Razorpay test keys are missing.
-    const razorpay = getRazorpayClient();
+    // Fail fast with 503 if PayHere credentials are missing.
+    const config = getPayHereConfig();
+
+    const notifyUrlConfigured = Boolean(config.notifyUrl.trim());
+    if (!notifyUrlConfigured && process.env.NODE_ENV === "production") {
+      const error = new Error(
+        "PayHere notify URL is not configured on the server."
+      );
+      error.statusCode = 503;
+      throw error;
+    }
 
     const orderNumber = await generateOrderNumber();
-
-    // Razorpay expects the amount in paise (INR * 100).
-    const rzpOrder = await razorpay.orders.create({
-      amount: Math.round(payload.totalAmount * 100),
-      currency: "INR",
-      receipt: orderNumber,
-      notes: { userId: req.user.id },
-    });
+    const currency = config.currency || "LKR";
 
     const order = await Order.create({
       orderNumber,
@@ -102,22 +114,33 @@ export async function createOrder(req, res, next) {
       tax: payload.tax,
       deliveryFee: payload.deliveryFee,
       totalAmount: payload.totalAmount,
+      currency,
       payment: {
-        provider: "razorpay",
-        razorpayOrderId: rzpOrder.id,
+        provider: "payhere",
+        gatewayOrderId: orderNumber,
         status: "pending",
       },
       status: "Order Received",
       statusHistory: [
-        { status: "Order Received", updatedAt: new Date(), updatedBy: req.user.id },
+        {
+          status: "Order Received",
+          updatedAt: new Date(),
+          updatedBy: req.user.id,
+        },
       ],
       stockDeducted: false,
+    });
+
+    const payherePayload = buildPayHereCheckoutPayload({
+      order,
+      customer: { name: req.user.name, email: req.user.email },
     });
 
     return res.status(201).json({
       order: {
         id: order._id.toString(),
         orderNumber: order.orderNumber,
+        currency: order.currency,
         subtotal: order.subtotal,
         tax: order.tax,
         deliveryFee: order.deliveryFee,
@@ -125,77 +148,166 @@ export async function createOrder(req, res, next) {
         status: order.status,
         items: order.items,
       },
-      razorpayOrder: {
-        id: rzpOrder.id,
-        amount: rzpOrder.amount,
-        currency: rzpOrder.currency,
-      },
-      razorpayKeyId: process.env.RAZORPAY_KEY_ID,
+      payherePayload,
+      notifyUrlConfigured,
     });
   } catch (error) {
     return next(error);
   }
 }
 
-// POST /api/payment/verify
-export async function verifyPayment(req, res, next) {
+// POST /api/payment/payhere/notify (public webhook, no auth)
+export async function payhereNotify(req, res, next) {
   try {
-    const {
-      orderId,
-      razorpay_order_id,
-      razorpay_payment_id,
-      razorpay_signature,
-    } = req.body;
+    const body = req.body && typeof req.body === "object" ? req.body : {};
 
-    const order = await Order.findById(orderId);
+    const merchantId = readField(body, "merchant_id");
+    const orderId = readField(body, "order_id");
+    const paymentId = readField(body, "payment_id");
+    const payhereAmount = readField(body, "payhere_amount");
+    const payhereCurrency = readField(body, "payhere_currency");
+    const statusCode = readField(body, "status_code");
+    const md5sig = readField(body, "md5sig");
+    const method = readField(body, "method");
+    const statusMessage = readField(body, "status_message");
 
-    if (!order) {
-      return res.status(404).json({ message: "Order not found." });
+    if (
+      !merchantId ||
+      !orderId ||
+      !paymentId ||
+      !payhereAmount ||
+      !payhereCurrency ||
+      !statusCode ||
+      !md5sig
+    ) {
+      return res.status(400).json({
+        message: "Missing required PayHere notification fields.",
+      });
     }
 
-    if (order.user.toString() !== req.user.id) {
-      return res
-        .status(403)
-        .json({ message: "You do not have access to this order." });
-    }
-
-    if (order.payment.razorpayOrderId !== razorpay_order_id) {
+    const configuredMerchantId = (process.env.PAYHERE_MERCHANT_ID || "").trim();
+    if (!configuredMerchantId || merchantId !== configuredMerchantId) {
       return res
         .status(400)
-        .json({ message: "Payment order does not match this order." });
+        .json({ message: "PayHere merchant does not match this store." });
     }
 
-    const signatureValid = verifyRazorpaySignature({
-      razorpayOrderId: razorpay_order_id,
-      razorpayPaymentId: razorpay_payment_id,
-      razorpaySignature: razorpay_signature,
+    const signatureValid = verifyNotifySignature({
+      merchantId,
+      orderId,
+      payhereAmount,
+      payhereCurrency,
+      statusCode,
+      md5sig,
     });
 
     if (!signatureValid) {
       return res
         .status(400)
-        .json({ message: "Payment signature verification failed." });
+        .json({ message: "Invalid PayHere notification signature." });
     }
 
-    const {
-      order: updatedOrder,
-      alreadyProcessed,
-      deductedItemIds,
-    } = await confirmPaidOrderAndDeductStock({
-      orderId: order._id,
-      razorpayPaymentId: razorpay_payment_id,
-      razorpaySignature: razorpay_signature,
-    });
+    const order = await Order.findOne({ orderNumber: orderId });
 
-    // TODO (Commit 6): emit Socket.io 'new-order-received' to 'admin:ops'
-    // TODO (Commit 6): trigger low-stock email check for deductedItemIds
+    if (!order) {
+      return res.status(404).json({ message: "Order not found." });
+    }
 
-    return res.status(200).json({
-      message: alreadyProcessed
-        ? "Payment already verified."
-        : "Payment verified and order confirmed.",
-      order: updatedOrder,
-    });
+    if (payhereCurrency !== order.currency) {
+      return res
+        .status(400)
+        .json({ message: "Payment currency does not match this order." });
+    }
+
+    if (
+      formatPayHereAmount(payhereAmount) !==
+      formatPayHereAmount(order.totalAmount)
+    ) {
+      return res
+        .status(400)
+        .json({ message: "Payment amount does not match this order." });
+    }
+
+    // Payment success ---------------------------------------------------------
+    if (statusCode === "2") {
+      const { alreadyProcessed, deductedItemIds } =
+        await confirmPaidOrderAndDeductStock({
+          orderId: order._id,
+          gatewayPaymentId: paymentId,
+          md5sig,
+          method: method || null,
+          statusCode: "2",
+          statusMessage: statusMessage || "Success",
+        });
+
+      if (!alreadyProcessed) {
+        const fresh = await Order.findById(order._id)
+          .populate("user", "name email")
+          .lean();
+
+        if (fresh) {
+          emitNewOrder(fresh);
+          emitOrderPaymentUpdate(fresh);
+        }
+
+        // Low-stock check runs in the background. Do not block the webhook.
+        runLowStockCheck({
+          triggeredBy: "cron",
+          itemIds: deductedItemIds,
+          ignoreCooldown: false,
+        }).catch((error) => {
+          console.error(
+            `Low-stock check after payment failed: ${error.message}`
+          );
+        });
+      }
+
+      return res.status(200).json({ received: true, alreadyProcessed });
+    }
+
+    // Payment pending ---------------------------------------------------------
+    if (statusCode === "0") {
+      if (order.payment.status === "pending" && !order.stockDeducted) {
+        order.payment.statusCode = "0";
+        order.payment.statusMessage = statusMessage || "Pending";
+        await order.save();
+      }
+      return res.status(200).json({ received: true });
+    }
+
+    // Cancelled (-1) or failed (-2) -------------------------------------------
+    if (statusCode === "-1" || statusCode === "-2") {
+      const mappedStatus = statusCode === "-1" ? "cancelled" : "failed";
+
+      if (order.payment.status === "pending" && !order.stockDeducted) {
+        order.payment.status = mappedStatus;
+        order.payment.statusCode = statusCode;
+        order.payment.statusMessage =
+          statusMessage ||
+          (mappedStatus === "cancelled" ? "Cancelled" : "Failed");
+        await order.save();
+        emitOrderPaymentUpdate(order);
+      }
+
+      return res.status(200).json({ received: true });
+    }
+
+    // Chargedback (-3) --------------------------------------------------------
+    if (statusCode === "-3") {
+      order.payment.status = "chargedback";
+      order.payment.statusCode = "-3";
+      order.payment.statusMessage = statusMessage || "Chargedback";
+      await order.save();
+      emitOrderPaymentUpdate(order);
+
+      return res.status(200).json({ received: true });
+    }
+
+    // Unknown status codes are acknowledged but never change state.
+    console.warn(
+      `[payhere] Ignored notification with unknown status_code "${statusCode}" for order ${orderId}.`
+    );
+    return res.status(200).json({ received: true, ignored: true });
   } catch (error) {
     return next(error);
   }
@@ -204,7 +316,7 @@ export async function verifyPayment(req, res, next) {
 // POST /api/payment/mark-failed
 export async function markPaymentFailed(req, res, next) {
   try {
-    const { orderId } = req.body;
+    const { orderId, status, reason } = req.body;
 
     const order = await Order.findById(orderId);
 
@@ -220,16 +332,23 @@ export async function markPaymentFailed(req, res, next) {
 
     if (order.payment.status !== "pending" || order.stockDeducted) {
       return res.status(409).json({
-        message: "Only pending unpaid orders can be marked as failed.",
+        message: "Only pending unpaid orders can be marked as cancelled or failed.",
       });
     }
 
-    order.payment.status = "failed";
+    order.payment.status = status;
+    order.payment.statusCode = null;
+    order.payment.statusMessage =
+      reason ||
+      (status === "cancelled" ? "Cancelled by customer" : "Payment failed");
     await order.save();
 
+    emitOrderPaymentUpdate(order);
+
     return res.status(200).json({
-      message: "Payment marked as failed.",
+      message: `Payment marked as ${status}.`,
       orderId: order._id.toString(),
+      status,
     });
   } catch (error) {
     return next(error);

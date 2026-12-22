@@ -6,16 +6,17 @@ import {
   createOrderSchema,
   markFailedSchema,
   markPaymentFailed,
-  verifyPayment,
-  verifyPaymentSchema,
+  payhereNotify,
 } from "../controllers/paymentController.js";
 
 const router = Router();
 
+// Public PayHere webhook. PayHere posts here server-to-server (no auth token).
+router.post("/payhere/notify", payhereNotify);
+
 router.use(requireAuth);
 
 router.post("/create-order", validateBody(createOrderSchema), createOrder);
-router.post("/verify", validateBody(verifyPaymentSchema), verifyPayment);
 router.post("/mark-failed", validateBody(markFailedSchema), markPaymentFailed);
 
 export default router;
