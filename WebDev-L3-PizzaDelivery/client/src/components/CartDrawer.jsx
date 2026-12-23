@@ -1,47 +1,60 @@
 import { useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { Minus, Plus, ShoppingBag, Trash2, X } from "lucide-react";
-import { useAuth } from "../context/AuthContext.jsx";
 import { useCart } from "../context/CartContext.jsx";
-import { formatLKR } from "../utils/formatters.js";
+import {
+  FREE_DELIVERY_THRESHOLD,
+  formatLKR,
+} from "../utils/formatters.js";
 import { describeCartItem } from "../utils/cart.js";
+import PizzaImage from "./PizzaImage.jsx";
 
 export default function CartDrawer() {
-  const { items, totalItems, pricingPreview, isCartOpen, closeCart, updateQty, removeItem, clearCart } =
-    useCart();
-  const { isAuthenticated } = useAuth();
+  const {
+    items,
+    totalItems,
+    pricingPreview,
+    isCartOpen,
+    closeCart,
+    updateQty,
+    removeItem,
+    clearCart,
+  } = useCart();
   const navigate = useNavigate();
 
   useEffect(() => {
-    if (!isCartOpen) {
-      return undefined;
-    }
-    const handleKeyDown = (event) => {
-      if (event.key === "Escape") {
-        closeCart();
-      }
+    if (!isCartOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKey = (event) => {
+      if (event.key === "Escape") closeCart();
     };
-    document.addEventListener("keydown", handleKeyDown);
-    return () => document.removeEventListener("keydown", handleKeyDown);
+    document.addEventListener("keydown", handleKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      document.removeEventListener("keydown", handleKey);
+    };
   }, [isCartOpen, closeCart]);
 
-  if (!isCartOpen) {
-    return null;
-  }
+  if (!isCartOpen) return null;
 
   const goToCheckout = () => {
     closeCart();
-    if (!isAuthenticated) {
-      navigate("/login", { state: { from: { pathname: "/checkout" } } });
-      return;
-    }
     navigate("/checkout");
   };
-
   const goToMenu = () => {
     closeCart();
     navigate("/menu");
   };
+  const goToBuild = () => {
+    closeCart();
+    navigate("/build");
+  };
+
+  const progressPct = Math.min(
+    100,
+    (pricingPreview.subtotal / FREE_DELIVERY_THRESHOLD) * 100
+  );
 
   return (
     <div className="fixed inset-0 z-50" role="dialog" aria-modal="true" aria-label="Shopping cart">
@@ -49,7 +62,7 @@ export default function CartDrawer() {
         type="button"
         aria-label="Close cart"
         onClick={closeCart}
-        className="animate-fade-in absolute inset-0 bg-charcoal/45"
+        className="animate-fade-in absolute inset-0 bg-charcoal/40 backdrop-blur-[1px]"
       />
 
       <aside className="animate-drawer-in absolute right-0 top-0 flex h-full w-full max-w-md flex-col bg-white shadow-2xl">
@@ -57,13 +70,13 @@ export default function CartDrawer() {
           <div className="flex items-center gap-2">
             <ShoppingBag className="h-[18px] w-[18px] text-terracotta" strokeWidth={1.75} aria-hidden="true" />
             <h2 className="font-serif text-xl font-semibold text-charcoal">
-              Your Cart
-              {totalItems > 0 ? (
-                <span className="ml-2 text-sm font-sans font-medium text-charcoal/55">
-                  ({totalItems} {totalItems === 1 ? "item" : "items"})
-                </span>
-              ) : null}
+              Your Order
             </h2>
+            {totalItems > 0 ? (
+              <span className="rounded-full bg-cream px-2 py-0.5 text-xs font-medium text-charcoal">
+                {totalItems}
+              </span>
+            ) : null}
           </div>
           <button
             type="button"
@@ -81,26 +94,53 @@ export default function CartDrawer() {
               <ShoppingBag className="h-6 w-6" strokeWidth={1.5} aria-hidden="true" />
             </span>
             <p className="mt-4 font-serif text-xl font-semibold text-charcoal">
-              Your cart is empty
+              Your oven tray is empty
             </p>
             <p className="mt-2 text-sm leading-relaxed text-charcoal/60">
-              Pick a signature pizza or build your own from base to finishing
-              touch.
+              Add a signature pizza or build your own.
             </p>
-            <button type="button" onClick={goToMenu} className="btn-primary mt-6 h-11 px-6">
-              Browse the Menu
-            </button>
+            <div className="mt-6 flex flex-col gap-2 w-full">
+              <button type="button" onClick={goToMenu} className="btn-primary h-11 px-6">
+                Browse Menu
+              </button>
+              <button type="button" onClick={goToBuild} className="btn-outline h-11 px-6">
+                Build Custom Pizza
+              </button>
+            </div>
           </div>
         ) : (
           <>
+            {/* Free delivery progress */}
+            <div className="border-b border-warmBorder px-5 py-3">
+              {pricingPreview.amountToFreeDelivery > 0 ? (
+                <>
+                  <p className="text-xs text-charcoal/70">
+                    Add {formatLKR(pricingPreview.amountToFreeDelivery)} more for free delivery
+                  </p>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-cream">
+                    <div
+                      className="h-full rounded-full bg-terracotta transition-all duration-300"
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </>
+              ) : (
+                <p className="text-xs font-semibold text-basil">
+                  You&apos;ve unlocked free delivery!
+                </p>
+              )}
+            </div>
+
             <ul className="flex-1 divide-y divide-warmBorder overflow-y-auto px-5">
               {items.map((item) => (
                 <li key={item.lineId} className="flex gap-3 py-4">
-                  {item.type === "signature" && item.imageUrl ? (
-                    <img
+                  {item.type === "signature" ? (
+                    <PizzaImage
+                      variant="thumb"
                       src={item.imageUrl}
-                      alt=""
-                      className="h-16 w-16 shrink-0 rounded-md border border-warmBorder object-cover"
+                      alt={item.name}
+                      className="h-16 w-16 shrink-0 overflow-hidden rounded-md border border-warmBorder"
+                      imgClassName="h-full w-full object-cover"
                     />
                   ) : (
                     <span className="flex h-16 w-16 shrink-0 items-center justify-center rounded-md border border-warmBorder bg-cream text-terracotta">
@@ -181,11 +221,6 @@ export default function CartDrawer() {
                     )}
                   </dd>
                 </div>
-                {pricingPreview.amountToFreeDelivery > 0 ? (
-                  <p className="text-xs text-charcoal/55">
-                    Add {formatLKR(pricingPreview.amountToFreeDelivery)} more for free delivery.
-                  </p>
-                ) : null}
                 <div className="flex justify-between border-t border-warmBorder pt-2 text-base font-semibold text-charcoal">
                   <dt>Total</dt>
                   <dd>{formatLKR(pricingPreview.totalAmount)}</dd>
@@ -193,11 +228,19 @@ export default function CartDrawer() {
               </dl>
 
               <div className="mt-4 flex gap-2">
-                <button type="button" onClick={goToMenu} className="btn-outline h-11 flex-1 px-3 py-0 text-[11px]">
+                <button
+                  type="button"
+                  onClick={closeCart}
+                  className="btn-outline h-11 flex-1 px-3 py-0 text-[11px]"
+                >
                   Keep Browsing
                 </button>
-                <button type="button" onClick={goToCheckout} className="btn-primary h-11 flex-1 px-3 py-0 text-[11px]">
-                  Checkout
+                <button
+                  type="button"
+                  onClick={goToCheckout}
+                  className="btn-primary h-11 flex-1 px-3 py-0 text-[11px]"
+                >
+                  Proceed to Checkout
                 </button>
               </div>
               <button
@@ -205,7 +248,7 @@ export default function CartDrawer() {
                 onClick={clearCart}
                 className="mt-2 w-full text-center text-xs font-medium text-charcoal/45 transition-colors hover:text-terracotta"
               >
-                Clear cart
+                Clear Cart
               </button>
             </div>
           </>

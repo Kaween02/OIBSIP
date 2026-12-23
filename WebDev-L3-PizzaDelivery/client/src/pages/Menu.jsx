@@ -1,16 +1,17 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowRight, Search, X } from "lucide-react";
 import api from "../services/api.js";
 import { getApiErrorMessage } from "../utils/formatters.js";
 import PizzaCard from "../components/PizzaCard.jsx";
+import PizzaDetailModal from "../components/PizzaDetailModal.jsx";
 
-const CATEGORIES = [
-  "All Pizzas",
-  "Best Sellers",
-  "Vegetarian",
-  "Meat Lovers",
-  "Signature",
+const CATEGORIES = ["All Pizzas", "Best Sellers", "Vegetarian", "Meat Lovers", "Signature"];
+const SORT_OPTIONS = [
+  { value: "newest", label: "Newest" },
+  { value: "price_asc", label: "Price: Low to High" },
+  { value: "price_desc", label: "Price: High to Low" },
+  { value: "name_asc", label: "Name: A–Z" },
 ];
 
 const pillClass = (active) =>
@@ -22,30 +23,47 @@ const pillClass = (active) =>
 
 export default function MenuPage() {
   const [searchParams, setSearchParams] = useSearchParams();
+
   const appliedSearch = searchParams.get("search") || "";
+  const appliedCategory = searchParams.get("category") || "All Pizzas";
+  const appliedSort = searchParams.get("sort") || "newest";
 
   const [query, setQuery] = useState(appliedSearch);
-  const [category, setCategory] = useState("All Pizzas");
+  const [category, setCategory] = useState(appliedCategory);
+  const [sort, setSort] = useState(appliedSort);
   const [pizzas, setPizzas] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [selectedPizza, setSelectedPizza] = useState(null);
 
+  // Sync local state from URL.
+  useEffect(() => setQuery(appliedSearch), [appliedSearch]);
+  useEffect(() => setCategory(appliedCategory), [appliedCategory]);
+  useEffect(() => setSort(appliedSort), [appliedSort]);
+
+  // Debounced search -> URL.
   useEffect(() => {
-    setQuery(appliedSearch);
-  }, [appliedSearch]);
+    const timer = setTimeout(() => {
+      const next = new URLSearchParams(searchParams);
+      if (query.trim()) next.set("search", query.trim());
+      else next.delete("search");
+      if (next.toString() !== searchParams.toString()) {
+        setSearchParams(next, { replace: true });
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query]);
 
   const loadPizzas = useCallback(async () => {
     setLoading(true);
     setError("");
-
     try {
       const params = {};
-      if (category !== "All Pizzas") {
-        params.category = category;
-      }
-      if (appliedSearch.trim()) {
-        params.search = appliedSearch.trim();
-      }
+      if (category !== "All Pizzas") params.category = category;
+      if (appliedSearch.trim()) params.search = appliedSearch.trim();
+      if (appliedSort && appliedSort !== "newest") params.sort = appliedSort;
+      if (appliedSort === "newest") params.sort = "newest";
       const { data } = await api.get("/pizzas", { params });
       setPizzas(Array.isArray(data?.pizzas) ? data.pizzas : []);
     } catch (err) {
@@ -54,21 +72,25 @@ export default function MenuPage() {
     } finally {
       setLoading(false);
     }
-  }, [category, appliedSearch]);
+  }, [category, appliedSearch, appliedSort]);
 
   useEffect(() => {
     loadPizzas();
   }, [loadPizzas]);
 
-  const submitSearch = (event) => {
-    event.preventDefault();
+  const handleCategory = (c) => {
+    setCategory(c);
     const next = new URLSearchParams(searchParams);
-    const nextQuery = query.trim();
-    if (nextQuery) {
-      next.set("search", nextQuery);
-    } else {
-      next.delete("search");
-    }
+    if (c === "All Pizzas") next.delete("category");
+    else next.set("category", c);
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleSort = (s) => {
+    setSort(s);
+    const next = new URLSearchParams(searchParams);
+    if (s === "newest") next.delete("sort");
+    else next.set("sort", s);
     setSearchParams(next, { replace: true });
   };
 
@@ -79,12 +101,15 @@ export default function MenuPage() {
     setSearchParams(next, { replace: true });
   };
 
-  const hasFilters = category !== "All Pizzas" || Boolean(appliedSearch);
-
   const resetFilters = () => {
     setCategory("All Pizzas");
-    clearSearch();
+    setQuery("");
+    setSort("newest");
+    setSearchParams({}, { replace: true });
   };
+
+  const hasFilters =
+    category !== "All Pizzas" || Boolean(appliedSearch) || sort !== "newest";
 
   return (
     <>
@@ -94,16 +119,16 @@ export default function MenuPage() {
             <div>
               <p className="eyebrow">Our Menu</p>
               <h1 className="mt-3 font-serif text-4xl font-bold uppercase tracking-tight text-charcoal sm:text-5xl">
-                Pizza Catalogue
+                Signature Wood-Fired Pizzas
               </h1>
               <p className="mt-3 max-w-xl text-sm leading-relaxed text-charcoal/65">
-                Signature pizzas and wood-fired favourites, baked fresh in
-                LKR. Choose a size and add to your cart.
+                Signature pizzas and wood-fired favourites, baked fresh. Choose a
+                size and add to your cart.
               </p>
             </div>
 
             <form
-              onSubmit={submitSearch}
+              onSubmit={(e) => e.preventDefault()}
               role="search"
               className="flex w-full max-w-md items-center gap-2 rounded-md border border-warmBorder bg-white px-3"
             >
@@ -115,7 +140,7 @@ export default function MenuPage() {
               <input
                 type="search"
                 value={query}
-                onChange={(event) => setQuery(event.target.value)}
+                onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search pizzas..."
                 aria-label="Search pizzas"
                 className="h-11 min-w-0 flex-1 bg-transparent text-sm text-charcoal placeholder:text-charcoal/40 focus:outline-none"
@@ -130,9 +155,6 @@ export default function MenuPage() {
                   <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
                 </button>
               ) : null}
-              <button type="submit" className="btn-primary h-9 px-4 py-0 text-[10px]">
-                Search
-              </button>
             </form>
           </div>
         </div>
@@ -140,21 +162,38 @@ export default function MenuPage() {
 
       <section className="bg-white">
         <div className="container-editorial py-10 sm:py-12">
-          <div className="flex flex-wrap items-center gap-2">
-            {CATEGORIES.map((item) => (
-              <button
-                key={item}
-                type="button"
-                onClick={() => setCategory(item)}
-                aria-pressed={category === item}
-                className={pillClass(category === item)}
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              {CATEGORIES.map((item) => (
+                <button
+                  key={item}
+                  type="button"
+                  onClick={() => handleCategory(item)}
+                  aria-pressed={category === item}
+                  className={pillClass(category === item)}
+                >
+                  {item}
+                </button>
+              ))}
+            </div>
+
+            <div className="ml-auto flex items-center gap-2">
+              <label htmlFor="menu-sort" className="text-xs text-charcoal/60">
+                Sort
+              </label>
+              <select
+                id="menu-sort"
+                value={sort}
+                onChange={(e) => handleSort(e.target.value)}
+                className="h-9 rounded-md border border-warmBorder bg-white px-3 text-xs text-charcoal focus:outline-none focus:ring-2 focus:ring-terracotta/20"
               >
-                {item}
-              </button>
-            ))}
-            <Link to="/build" className={pillClass(false)}>
-              Custom Built
-            </Link>
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
 
           {appliedSearch ? (
@@ -164,6 +203,15 @@ export default function MenuPage() {
                 &ldquo;{appliedSearch}&rdquo;
               </span>
               {category !== "All Pizzas" ? ` in ${category}` : ""}.
+              {!loading ? (
+                <span className="ml-2 text-charcoal/45">
+                  ({pizzas.length} {pizzas.length === 1 ? "result" : "results"})
+                </span>
+              ) : null}
+            </p>
+          ) : !loading ? (
+            <p className="mt-4 text-xs text-charcoal/45">
+              {pizzas.length} {pizzas.length === 1 ? "pizza" : "pizzas"}
             </p>
           ) : null}
 
@@ -172,7 +220,7 @@ export default function MenuPage() {
               {[0, 1, 2, 3, 4, 5, 6, 7].map((item) => (
                 <div
                   key={item}
-                  className="animate-pulse overflow-hidden rounded-lg border border-warmBorder bg-white"
+                  className="animate-pulse overflow-hidden rounded-sm border border-warmBorder bg-white"
                 >
                   <div className="aspect-[4/3] bg-cream" />
                   <div className="space-y-2 p-4">
@@ -219,7 +267,7 @@ export default function MenuPage() {
                 <PizzaCard
                   key={pizza.id || pizza.slug}
                   pizza={pizza}
-                  showSizeSelector
+                  onOpenDetails={setSelectedPizza}
                 />
               ))}
             </div>
@@ -241,6 +289,11 @@ export default function MenuPage() {
           </div>
         </div>
       </section>
+
+      <PizzaDetailModal
+        pizza={selectedPizza}
+        onClose={() => setSelectedPizza(null)}
+      />
     </>
   );
 }
