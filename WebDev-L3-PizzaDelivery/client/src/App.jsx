@@ -13,7 +13,7 @@ import RoutePlaceholder from "./components/RoutePlaceholder.jsx";
 import ScrollToHash from "./components/ScrollToHash.jsx";
 import HomePage from "./pages/Home.jsx";
 import MenuPage from "./pages/Menu.jsx";
-import BuildPage from "./pages/Build.jsx";
+import BuilderPage from "./pages/Builder.jsx";
 import CheckoutPage from "./pages/Checkout.jsx";
 import OrdersPage from "./pages/Orders.jsx";
 import LoginPage from "./pages/Login.jsx";
@@ -95,7 +95,7 @@ export default function App() {
               <Route element={<MainLayout hideNavbarLogo={navbarLogoHidden} />}>
                 <Route path="/" element={<HomePage />} />
                 <Route path="/menu" element={<MenuPage />} />
-                <Route path="/build" element={<BuildPage />} />
+                <Route path="/build" element={<BuilderPage />} />
                 <Route path="/login" element={<LoginPage />} />
                 <Route path="/register" element={<RegisterPage />} />
                 <Route path="/verify-email/:token" element={<VerifyEmailPage />} />

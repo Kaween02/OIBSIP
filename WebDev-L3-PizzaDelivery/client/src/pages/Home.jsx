@@ -1,7 +1,7 @@
 import Hero from "../components/Hero.jsx";
 import AboutSection from "../components/AboutSection.jsx";
 import CatalogueSection from "../components/CatalogueSection.jsx";
-import BuilderTeaserSection from "../components/BuilderTeaserSection.jsx";
+import BuilderSection from "../components/BuilderSection.jsx";
 
 export default function Home() {
   return (
@@ -9,7 +9,7 @@ export default function Home() {
       <Hero />
       <AboutSection />
       <CatalogueSection />
-      <BuilderTeaserSection />
+      <BuilderSection />
     </>
   );
 }
