@@ -15,7 +15,7 @@ const LEFT_LINKS = [
 const RIGHT_LINKS = [
   { label: "Story", to: "/#story", match: "hash", hash: "#story" },
   { label: "Contact", to: "/#contact", match: "hash", hash: "#contact" },
-  { label: "Buy Now", to: "/build", match: "path" },
+  { label: "Buy Now", to: "/build", match: "path", sub: "Test Mode · PayHere" },
 ];
 
 const MOBILE_LINKS = [...LEFT_LINKS, ...RIGHT_LINKS];
@@ -41,11 +41,16 @@ function DesktopNavLink({ link, active }) {
     <Link
       to={link.to}
       aria-current={active ? "page" : undefined}
-      className={`relative whitespace-nowrap py-1 text-[11px] font-medium uppercase tracking-[0.18em] transition-colors duration-200 ${
+      className={`relative flex flex-col items-center whitespace-nowrap py-1 text-[11px] font-medium uppercase tracking-[0.18em] transition-colors duration-200 ${
         active ? "text-charcoal" : "text-charcoal/65 hover:text-charcoal"
       }`}
     >
-      {link.label}
+      <span>{link.label}</span>
+      {link.sub ? (
+        <span className="mt-0.5 text-[8px] font-medium uppercase tracking-[0.12em] text-terracotta/80">
+          [{link.sub}]
+        </span>
+      ) : null}
       <span
         aria-hidden="true"
         className={`absolute inset-x-0 -bottom-1 h-[2px] origin-left bg-gradient-to-r from-basil via-white to-terracotta transition-transform duration-200 ${
@@ -135,8 +140,15 @@ export default function Navbar({ hideLogo = false }) {
   const closeMobile = () => setMobileOpen(false);
 
   return (
-    <header className="sticky top-0 z-40 border-b border-warmBorder bg-white/95 backdrop-blur-sm">
-      <div className="container-editorial">
+    <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-sm">
+      <div className="border-b border-warmBorder bg-cream">
+        <div className="container-editorial py-1.5 text-center text-[9px] font-medium uppercase tracking-[0.16em] text-charcoal/70 sm:text-[10px]">
+          Oasis Infobyte — Web Development Level 3 — Task 1: Pizza Delivery
+          Full-Stack Application
+        </div>
+      </div>
+
+      <div className="container-editorial border-b border-warmBorder">
         <div className="grid h-20 grid-cols-[1fr_auto_1fr] items-center">
           {/* Left: mobile menu toggle + desktop left links */}
           <div className="flex min-w-0 items-center justify-self-start">

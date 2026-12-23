@@ -50,6 +50,7 @@ const CARE_LINKS = [
   { label: "FAQ", to: "/#about" },
   { label: "Help & Support", to: "/#contact" },
   { label: "Terms of Service", to: "/#contact" },
+  { label: "Admin Portal", to: "/admin/login" },
 ];
 
 const SOCIAL_LINKS = [
@@ -67,13 +68,13 @@ const SOCIAL_LINKS = [
   },
   {
     label: "Email Slice & Craft",
-    href: "mailto:hello@sliceandcraft.lk",
+    href: "mailto:support@oasisinfobyte.com",
     icon: Mail,
     external: false,
   },
   {
     label: "Call Slice & Craft",
-    href: "tel:+94112345678",
+    href: "tel:+180075423743",
     icon: Phone,
     external: false,
   },
@@ -86,7 +87,10 @@ const LINK_CLASS =
 
 export default function Footer() {
   return (
-    <footer className="border-t-2 border-terracotta bg-charcoal text-white">
+    <footer
+      id="contact"
+      className="scroll-mt-28 border-t-2 border-terracotta bg-charcoal text-white"
+    >
       <div className="container-editorial">
         <div className="grid grid-cols-1 gap-10 py-14 sm:grid-cols-2 lg:grid-cols-4">
           {/* Brand */}
@@ -95,8 +99,8 @@ export default function Footer() {
               SLICE &amp; CRAFT
             </p>
             <p className="mt-4 max-w-xs text-sm leading-relaxed text-white/65">
-              Wood-fired pizza, crafted by hand in Colombo. Fresh dough, bold
-              toppings, and warm slices delivered to your door.
+              Oasis Infobyte SIP Level 3 Full-Stack Application submission.
+              Built with React, Node.js, MongoDB &amp; PayHere.
             </p>
 
             <div className="mt-6 flex items-center gap-2">
@@ -153,24 +157,24 @@ export default function Footer() {
             <ul className="mt-4 space-y-3 text-sm text-white/65">
               <li>
                 <a
-                  href="mailto:hello@sliceandcraft.lk"
+                  href="mailto:support@oasisinfobyte.com"
                   className="transition-colors duration-200 hover:text-white"
                 >
-                  hello@sliceandcraft.lk
+                  support@oasisinfobyte.com
                 </a>
               </li>
               <li>
                 <a
-                  href="tel:+94112345678"
+                  href="tel:+180075423743"
                   className="transition-colors duration-200 hover:text-white"
                 >
-                  +94 11 234 5678
+                  +1 (800) SLICE-PIE
                 </a>
               </li>
               <li className="leading-relaxed">
-                42 Galle Road,
+                123 Pizza Lane,
                 <br />
-                Colombo 03, Sri Lanka
+                Food City
               </li>
             </ul>
           </div>
@@ -180,8 +184,8 @@ export default function Footer() {
       <div className="border-t border-white/10">
         <div className="container-editorial py-5">
           <p className="text-center text-xs leading-relaxed text-white/55">
-            © 2026 Slice &amp; Craft • Oasis Infobyte Level 3 Task 1 • React,
-            Node.js, MongoDB, Socket.io &amp; PayHere Sandbox
+            © 2026 Slice &amp; Craft • Oasis Infobyte SIP Task List Submission
+            • Web Development Level 3 Task 1 • All Rights Reserved.
           </p>
         </div>
       </div>

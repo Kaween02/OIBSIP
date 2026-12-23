@@ -60,7 +60,7 @@ export function SocketProvider({ children }) {
     if (!client || !orderId || !client.connected) {
       return;
     }
-    client.emit("join-order-room", String(orderId));
+    client.emit("join-order", String(orderId));
   }, []);
 
   const leaveOrderRoom = useCallback((orderId) => {
@@ -68,7 +68,7 @@ export function SocketProvider({ children }) {
     if (!client || !orderId || !client.connected) {
       return;
     }
-    client.emit("leave-order-room", String(orderId));
+    client.emit("leave-order", String(orderId));
   }, []);
 
   const value = useMemo(
