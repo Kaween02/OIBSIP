@@ -1,52 +1,123 @@
-let payhereScriptPromise = null;
+const PAYHERE_SCRIPT_URL = "https://www.payhere.lk/lib/payhere.js";
+const SCRIPT_ATTRIBUTE = "data-payhere-sdk";
+
+// Module-level cache so the SDK script is injected only once.
+let scriptPromise = null;
+
+function resetLoader() {
+  scriptPromise = null;
+}
 
 /**
- * Load the PayHere checkout SDK once and reuse it.
+ * Load the PayHere checkout SDK on demand and resolve to window.payhere.
+ * The script is never added until this function is called.
  */
 export function loadPayHereScript() {
   if (typeof window === "undefined") {
-    return Promise.reject(new Error("PayHere checkout is only available in the browser."));
+    return Promise.reject(
+      new Error("PayHere checkout is only available in the browser.")
+    );
   }
 
   if (window.payhere) {
     return Promise.resolve(window.payhere);
   }
 
-  if (payhereScriptPromise) {
-    return payhereScriptPromise;
+  if (scriptPromise) {
+    return scriptPromise;
   }
 
-  payhereScriptPromise = new Promise((resolve, reject) => {
-    const onLoad = () => {
-      if (window.payhere) {
+  scriptPromise = new Promise((resolve, reject) => {
+    const handleLoad = () => {
+      if (window.payhere && typeof window.payhere.startPayment === "function") {
         resolve(window.payhere);
-      } else {
-        payhereScriptPromise = null;
-        reject(new Error("PayHere checkout did not load. Please try again."));
+        return;
       }
+      resetLoader();
+      reject(
+        new Error(
+          "PayHere checkout loaded but is unavailable. Disable any ad-blocker and try again."
+        )
+      );
     };
 
-    const onError = () => {
-      payhereScriptPromise = null;
-      reject(new Error("Could not load the PayHere checkout script."));
+    const handleError = () => {
+      resetLoader();
+      reject(
+        new Error(
+          "Could not load the PayHere checkout. Check your connection or disable any ad-blocker, then try again."
+        )
+      );
     };
 
-    const existing = document.querySelector('script[data-payhere-sdk="true"]');
+    const existing = document.querySelector(
+      `script[${SCRIPT_ATTRIBUTE}="true"]`
+    );
 
     if (existing) {
-      existing.addEventListener("load", onLoad, { once: true });
-      existing.addEventListener("error", onError, { once: true });
+      if (window.payhere) {
+        handleLoad();
+        return;
+      }
+      existing.addEventListener("load", handleLoad, { once: true });
+      existing.addEventListener("error", handleError, { once: true });
       return;
     }
 
     const script = document.createElement("script");
-    script.src = "https://www.payhere.lk/lib/payhere.js";
+    script.src = PAYHERE_SCRIPT_URL;
     script.async = true;
-    script.dataset.payhereSdk = "true";
-    script.addEventListener("load", onLoad, { once: true });
-    script.addEventListener("error", onError, { once: true });
+    script.setAttribute(SCRIPT_ATTRIBUTE, "true");
+    script.addEventListener("load", handleLoad, { once: true });
+    script.addEventListener("error", handleError, { once: true });
     document.body.appendChild(script);
   });
 
-  return payhereScriptPromise;
+  return scriptPromise;
+}
+
+/**
+ * Open the hosted PayHere popup. The first callback to fire wins; later
+ * callbacks (for example onDismissed after onCompleted) are ignored.
+ */
+export async function launchPayHerePayment({
+  payload,
+  onCompleted,
+  onDismissed,
+  onError,
+}) {
+  const payhere = await loadPayHereScript();
+  let settled = false;
+
+  payhere.onCompleted = (orderId) => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (typeof onCompleted === "function") {
+      onCompleted(orderId);
+    }
+  };
+
+  payhere.onDismissed = () => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (typeof onDismissed === "function") {
+      onDismissed();
+    }
+  };
+
+  payhere.onError = (error) => {
+    if (settled) {
+      return;
+    }
+    settled = true;
+    if (typeof onError === "function") {
+      onError(error);
+    }
+  };
+
+  payhere.startPayment(payload);
 }
