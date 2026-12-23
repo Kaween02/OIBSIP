@@ -4,7 +4,6 @@ import { Toaster } from "react-hot-toast";
 import { AuthProvider } from "./context/AuthContext.jsx";
 import { CartProvider } from "./context/CartContext.jsx";
 import { SocketProvider } from "./context/SocketContext.jsx";
-import BrandLogo from "./components/BrandLogo.jsx";
 import Preloader from "./components/Preloader.jsx";
 import { usePreloader } from "./hooks/usePreloader.js";
 import MainLayout from "./components/MainLayout.jsx";
@@ -23,24 +22,6 @@ import ForgotPasswordPage from "./pages/ForgotPassword.jsx";
 import ResetPasswordPage from "./pages/ResetPassword.jsx";
 import AdminLoginPage from "./pages/AdminLogin.jsx";
 import AdminDashboardPage from "./pages/AdminDashboard.jsx";
-
-function AdminShell({ children }) {
-  return (
-    <div className="flex min-h-screen flex-col bg-cream text-charcoal">
-      <header className="border-b border-warmBorder bg-white">
-        <div className="container-editorial flex h-16 items-center justify-between">
-          <Link to="/" aria-label="Slice & Craft Home" className="inline-flex items-center">
-            <BrandLogo className="text-lg" />
-          </Link>
-          <span className="text-[10px] font-semibold uppercase tracking-[0.22em] text-charcoal/50">
-            Admin
-          </span>
-        </div>
-      </header>
-      <main className="flex-1">{children}</main>
-    </div>
-  );
-}
 
 function PreloaderGate({ setNavbarLogoHidden }) {
   const { shouldShow, completePreloader } = usePreloader();
@@ -136,22 +117,13 @@ export default function App() {
               </Route>
 
               {/* Isolated admin area: no public navbar or footer */}
-              <Route
-                path="/admin/login"
-                element={
-                  <AdminShell>
-                    <AdminLoginPage />
-                  </AdminShell>
-                }
-              />
+              <Route path="/admin/login" element={<AdminLoginPage />} />
               <Route
                 path="/admin"
                 element={
-                  <AdminShell>
-                    <ProtectedRoute requiredRole="admin">
-                      <AdminDashboardPage />
-                    </ProtectedRoute>
-                  </AdminShell>
+                  <ProtectedRoute requiredRole="admin">
+                    <AdminDashboardPage />
+                  </ProtectedRoute>
                 }
               />
             </Routes>

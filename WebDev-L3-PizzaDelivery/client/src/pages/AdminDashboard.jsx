@@ -1,822 +1,737 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import {
   AlertTriangle,
+  BellRing,
+  Boxes,
   ClipboardList,
   LayoutDashboard,
   LogOut,
-  Package,
+  Menu,
   RefreshCw,
+  Store,
+  X,
 } from "lucide-react";
 import toast from "react-hot-toast";
 import api from "../services/api.js";
 import { useAuth } from "../context/AuthContext.jsx";
 import { useSocket } from "../context/SocketContext.jsx";
-import { formatLKR, getApiErrorMessage } from "../utils/formatters.js";
-import { formatDateTime, getPaymentMeta } from "../utils/orders.js";
+import { getApiErrorMessage } from "../utils/formatters.js";
+import { getOrderId, ORDER_STAGES } from "../utils/orderHelpers.js";
+import BrandLogo from "../components/BrandLogo.jsx";
+import AdminOverviewTab from "../components/admin/AdminOverviewTab.jsx";
+import AdminInventoryTab from "../components/admin/AdminInventoryTab.jsx";
+import AdminOrdersTab from "../components/admin/AdminOrdersTab.jsx";
+import AdminAlertsTab from "../components/admin/AdminAlertsTab.jsx";
 
 const TABS = [
-  { id: "overview", label: "Overview", icon: LayoutDashboard },
-  { id: "orders", label: "Orders", icon: ClipboardList },
-  { id: "inventory", label: "Inventory", icon: Package },
+  {
+    id: "overview",
+    label: "Overview",
+    icon: LayoutDashboard,
+    heading: "Operations Overview",
+    subtitle: "Live pulse of revenue, kitchen orders, and stock health.",
+  },
+  {
+    id: "inventory",
+    label: "Inventory",
+    icon: Boxes,
+    heading: "Inventory Management",
+    subtitle: "Track ingredient stock, prices, and availability.",
+  },
+  {
+    id: "orders",
+    label: "Orders",
+    icon: ClipboardList,
+    heading: "Orders & Kitchen Pipeline",
+    subtitle: "Advance paid orders and monitor every delivery.",
+  },
+  {
+    id: "alerts",
+    label: "Alerts & Settings",
+    icon: BellRing,
+    heading: "Alerts & Settings",
+    subtitle: "Low-stock scheduler, alert history, and threshold rules.",
+  },
 ];
 
-const ORDER_STATUSES = ["Order Received", "In Kitchen", "Sent to Delivery"];
-const ORDER_FILTERS = ["All", ...ORDER_STATUSES];
+const TAB_IDS = TABS.map((tab) => tab.id);
 
-const STOCK_BADGE = {
-  "In Stock": "border-basil/30 bg-basil/10 text-basil",
-  "Low Stock": "border-amber-300/70 bg-amber-50 text-amber-800",
-  "Out of Stock": "border-terracotta/30 bg-terracotta/10 text-terracotta",
+const EMPTY_ORDER_COUNTS = {
+  orderReceived: 0,
+  inKitchen: 0,
+  sentToDelivery: 0,
+  totalPaidOrders: 0,
 };
-
-function pillClass(active) {
-  return `rounded-full px-4 py-1.5 text-xs font-medium transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-terracotta/40 ${
-    active
-      ? "bg-charcoal text-white"
-      : "border border-warmBorder bg-white text-charcoal/70 hover:border-charcoal hover:text-charcoal"
-  }`;
-}
-
-function StatCard({ label, value, hint }) {
-  return (
-    <div className="rounded-lg border border-warmBorder bg-white p-5 shadow-sm">
-      <p className="text-[10px] font-semibold uppercase tracking-[0.18em] text-charcoal/50">
-        {label}
-      </p>
-      <p className="mt-2 font-serif text-2xl font-semibold text-charcoal sm:text-3xl">
-        {value}
-      </p>
-      {hint ? <p className="mt-1 text-xs text-charcoal/55">{hint}</p> : null}
-    </div>
-  );
-}
 
 export default function AdminDashboardPage() {
   const { user, logout } = useAuth();
-  const { socket } = useSocket();
+  const { socket, connected } = useSocket();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
 
-  const [tab, setTab] = useState("overview");
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  // Shared overview, cron, settings, and alert state
   const [analytics, setAnalytics] = useState(null);
+  const [overviewLoading, setOverviewLoading] = useState(true);
+  const [overviewError, setOverviewError] = useState("");
+  const [cronActive, setCronActive] = useState(false);
+  const [settings, setSettings] = useState(null);
+  const [logs, setLogs] = useState([]);
+  const [alertLowStockItems, setAlertLowStockItems] = useState([]);
+
+  // Orders list state (kept live by socket handlers)
   const [orders, setOrders] = useState([]);
-  const [orderCounts, setOrderCounts] = useState(null);
-  const [orderFilter, setOrderFilter] = useState("All");
-  const [inventory, setInventory] = useState([]);
-  const [inventorySummary, setInventorySummary] = useState(null);
-  const [stockDrafts, setStockDrafts] = useState({});
-  const [loading, setLoading] = useState(true);
+  const [orderCounts, setOrderCounts] = useState(EMPTY_ORDER_COUNTS);
+  const [ordersLoading, setOrdersLoading] = useState(true);
+  const [ordersError, setOrdersError] = useState("");
+  const [orderFilters, setOrderFilters] = useState({
+    status: "All",
+    paymentStatus: "",
+    search: "",
+  });
+
   const [refreshing, setRefreshing] = useState(false);
-  const [error, setError] = useState("");
-  const [busyId, setBusyId] = useState("");
+  const [refreshNonce, setRefreshNonce] = useState(0);
+  const [jumpNonce, setJumpNonce] = useState(0);
 
-  const loadAll = useCallback(
-    async ({ silent = false } = {}) => {
-      if (silent) {
-        setRefreshing(true);
-      } else {
-        setLoading(true);
-      }
+  const rawTab = searchParams.get("tab");
+  const activeTab = TAB_IDS.includes(rawTab) ? rawTab : "overview";
+  const activeTabMeta = TABS.find((tab) => tab.id === activeTab) || TABS[0];
+  const inventoryStatusParam = searchParams.get("status") || "all";
 
-      try {
-        const [analyticsRes, ordersRes, inventoryRes] = await Promise.all([
-          api.get("/admin/ops/analytics"),
-          api.get("/admin/orders", {
-            params: orderFilter !== "All" ? { status: orderFilter } : {},
-          }),
-          api.get("/admin/inventory"),
-        ]);
+  const orderFiltersRef = useRef(orderFilters);
+  useEffect(() => {
+    orderFiltersRef.current = orderFilters;
+  }, [orderFilters]);
 
-        setAnalytics(analyticsRes.data?.analytics || null);
-        setOrders(Array.isArray(ordersRes.data?.orders) ? ordersRes.data.orders : []);
-        setOrderCounts(ordersRes.data?.counts || null);
-
-        const items = Array.isArray(inventoryRes.data?.items)
-          ? inventoryRes.data.items
-          : [];
-        setInventory(items);
-        setInventorySummary(inventoryRes.data?.summary || null);
-        setStockDrafts((prev) => {
-          const next = {};
-          items.forEach((item) => {
-            next[item.id] =
-              prev[item.id] !== undefined ? prev[item.id] : String(item.stock);
-          });
-          return next;
-        });
-        setError("");
-      } catch (err) {
-        if (!silent) {
-          setError(
-            getApiErrorMessage(err, "Could not load the admin dashboard.")
-          );
+  const goToTab = useCallback(
+    (tabId, extra = {}) => {
+      const next = new URLSearchParams();
+      next.set("tab", tabId);
+      Object.entries(extra).forEach(([key, value]) => {
+        if (value !== null && value !== undefined && value !== "") {
+          next.set(key, String(value));
         }
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
+      });
+      setSearchParams(next);
+      setJumpNonce((prev) => prev + 1);
+      setMobileOpen(false);
     },
-    [orderFilter]
+    [setSearchParams]
   );
 
+  // Jump from the overview pipeline into a filtered Orders tab.
   useEffect(() => {
-    loadAll();
-  }, [loadAll]);
+    if (activeTab !== "orders") {
+      return;
+    }
+    const jump = searchParams.get("orderStatus");
+    if (jump && ORDER_STAGES.includes(jump)) {
+      setOrderFilters((prev) =>
+        prev.status === jump ? prev : { ...prev, status: jump }
+      );
+    }
+  }, [activeTab, searchParams]);
 
-  // Keep the dashboard fresh when new orders or alerts arrive.
+  // Close the mobile drawer on Escape and lock body scroll while it is open.
+  useEffect(() => {
+    if (!mobileOpen) {
+      return undefined;
+    }
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const handleKeyDown = (event) => {
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [mobileOpen]);
+
+  const refreshOverview = useCallback(async ({ silent = false } = {}) => {
+    if (!silent) {
+      setOverviewLoading(true);
+    }
+
+    try {
+      const [analyticsRes, healthRes, settingsRes, alertsRes] =
+        await Promise.all([
+          api.get("/admin/ops/analytics"),
+          api.get("/health").catch(() => ({ data: null })),
+          api.get("/admin/ops/alert-settings").catch(() => ({ data: null })),
+          api.get("/admin/ops/alerts").catch(() => ({ data: null })),
+        ]);
+
+      setAnalytics(analyticsRes.data?.analytics || null);
+
+      if (healthRes?.data) {
+        setCronActive(Boolean(healthRes.data.cronActive));
+      }
+      if (settingsRes?.data?.settings) {
+        setSettings(settingsRes.data.settings);
+      }
+      if (alertsRes?.data) {
+        setLogs(
+          Array.isArray(alertsRes.data.logs) ? alertsRes.data.logs : []
+        );
+        setAlertLowStockItems(
+          Array.isArray(alertsRes.data.lowStockItems)
+            ? alertsRes.data.lowStockItems
+            : []
+        );
+      }
+      setOverviewError("");
+    } catch (err) {
+      if (!silent) {
+        setOverviewError(
+          getApiErrorMessage(err, "Could not load the operations overview.")
+        );
+      }
+    } finally {
+      if (!silent) {
+        setOverviewLoading(false);
+      }
+    }
+  }, []);
+
+  const fetchOrders = useCallback(async (filters, { silent = false } = {}) => {
+    if (!silent) {
+      setOrdersLoading(true);
+    }
+
+    try {
+      const params = {};
+      if (filters?.status && filters.status !== "All") {
+        params.status = filters.status;
+      }
+      if (filters?.paymentStatus) {
+        params.paymentStatus = filters.paymentStatus;
+      }
+      if (filters?.search) {
+        params.search = filters.search;
+      }
+
+      const { data } = await api.get("/admin/orders", { params });
+      setOrders(Array.isArray(data?.orders) ? data.orders : []);
+      setOrderCounts(
+        data?.counts ? { ...EMPTY_ORDER_COUNTS, ...data.counts } : EMPTY_ORDER_COUNTS
+      );
+      setOrdersError("");
+    } catch (err) {
+      if (!silent) {
+        setOrdersError(getApiErrorMessage(err, "Could not load orders."));
+      }
+    } finally {
+      if (!silent) {
+        setOrdersLoading(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshOverview();
+  }, [refreshOverview]);
+
+  useEffect(() => {
+    fetchOrders(orderFilters);
+  }, [orderFilters, fetchOrders]);
+
+  const handleRefresh = useCallback(async () => {
+    if (refreshing) {
+      return;
+    }
+    setRefreshing(true);
+    try {
+      await Promise.all([
+        refreshOverview({ silent: true }),
+        fetchOrders(orderFiltersRef.current, { silent: true }),
+      ]);
+      setRefreshNonce((prev) => prev + 1);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [refreshing, refreshOverview, fetchOrders]);
+
+  const handleStatusUpdate = useCallback(
+    async (order, nextStatus) => {
+      const orderId = getOrderId(order);
+      const { data } = await api.patch(`/admin/orders/${orderId}/status`, {
+        status: nextStatus,
+      });
+      const updated = data?.order || null;
+
+      setOrders((prev) =>
+        prev.map((row) => {
+          if (getOrderId(row) !== orderId) {
+            return row;
+          }
+          if (!updated) {
+            return { ...row, status: nextStatus };
+          }
+          // The PATCH response does not populate user, so keep the existing one.
+          return { ...row, ...updated, user: row.user || updated.user };
+        })
+      );
+      refreshOverview({ silent: true });
+      fetchOrders(orderFiltersRef.current, { silent: true });
+      return updated;
+    },
+    [refreshOverview, fetchOrders]
+  );
+
+  // Real-time admin operations listeners.
   useEffect(() => {
     if (!socket) {
       return undefined;
     }
 
-    let timer = null;
-    const refreshSoon = () => {
-      if (timer) {
-        clearTimeout(timer);
-      }
-      timer = setTimeout(() => loadAll({ silent: true }), 400);
+    const joinAdminRoom = () => {
+      // Admins auto-join on connect; emit defensively once per connection.
+      socket.emit("join-admin-room");
     };
 
-    socket.on("new-order-received", refreshSoon);
-    socket.on("order-payment-updated", refreshSoon);
-    socket.on("order-status-updated", refreshSoon);
-    socket.on("low-stock-alert", refreshSoon);
+    if (socket.connected) {
+      joinAdminRoom();
+    }
+    socket.on("connect", joinAdminRoom);
+
+    const handleNewOrder = (order) => {
+      if (!order) {
+        return;
+      }
+      const orderId = getOrderId(order);
+      toast.success(`New paid order: ${order.orderNumber || orderId}!`);
+
+      if (orderId) {
+        setOrders((prev) => {
+          const exists = prev.some((row) => getOrderId(row) === orderId);
+          if (exists) {
+            return prev.map((row) =>
+              getOrderId(row) === orderId ? { ...row, ...order } : row
+            );
+          }
+          return [order, ...prev];
+        });
+      }
+
+      refreshOverview({ silent: true });
+      fetchOrders(orderFiltersRef.current, { silent: true });
+    };
+
+    const handleOrderStatusUpdated = (payload) => {
+      const orderId = payload?.orderId ? String(payload.orderId) : "";
+      if (!orderId) {
+        return;
+      }
+
+      setOrders((prev) =>
+        prev.map((row) => {
+          if (getOrderId(row) !== orderId) {
+            return row;
+          }
+          return {
+            ...row,
+            status: payload.status ?? row.status,
+            statusHistory: Array.isArray(payload.statusHistory)
+              ? payload.statusHistory
+              : row.statusHistory,
+          };
+        })
+      );
+
+      refreshOverview({ silent: true });
+      fetchOrders(orderFiltersRef.current, { silent: true });
+    };
+
+    const handlePaymentUpdated = (payload) => {
+      const orderId = payload?.orderId ? String(payload.orderId) : "";
+      if (!orderId) {
+        return;
+      }
+
+      setOrders((prev) =>
+        prev.map((row) => {
+          if (getOrderId(row) !== orderId) {
+            return row;
+          }
+          const currentPayment = row.payment || {};
+          return {
+            ...row,
+            ...(payload.status ? { status: payload.status } : {}),
+            payment: {
+              ...currentPayment,
+              status: payload.paymentStatus ?? currentPayment.status,
+              paidAt: payload.paidAt ?? currentPayment.paidAt,
+            },
+          };
+        })
+      );
+
+      refreshOverview({ silent: true });
+      fetchOrders(orderFiltersRef.current, { silent: true });
+    };
+
+    const handleLowStockAlert = () => {
+      refreshOverview({ silent: true });
+    };
+
+    socket.on("new-order-received", handleNewOrder);
+    socket.on("order-status-updated", handleOrderStatusUpdated);
+    socket.on("order-payment-updated", handlePaymentUpdated);
+    socket.on("low-stock-alert", handleLowStockAlert);
 
     return () => {
-      if (timer) {
-        clearTimeout(timer);
-      }
-      socket.off("new-order-received", refreshSoon);
-      socket.off("order-payment-updated", refreshSoon);
-      socket.off("order-status-updated", refreshSoon);
-      socket.off("low-stock-alert", refreshSoon);
+      socket.off("connect", joinAdminRoom);
+      socket.off("new-order-received", handleNewOrder);
+      socket.off("order-status-updated", handleOrderStatusUpdated);
+      socket.off("order-payment-updated", handlePaymentUpdated);
+      socket.off("low-stock-alert", handleLowStockAlert);
     };
-  }, [socket, loadAll]);
-
-  const applyOrderFilter = async (nextFilter) => {
-    if (nextFilter === orderFilter) {
-      return;
-    }
-    setOrderFilter(nextFilter);
-
-    try {
-      const { data } = await api.get("/admin/orders", {
-        params: nextFilter !== "All" ? { status: nextFilter } : {},
-      });
-      setOrders(Array.isArray(data?.orders) ? data.orders : []);
-      setOrderCounts(data?.counts || null);
-    } catch (err) {
-      toast.error(getApiErrorMessage(err, "Could not filter orders."));
-    }
-  };
-
-  const handleStatusChange = async (order, nextStatus) => {
-    if (nextStatus === order.status || busyId) {
-      return;
-    }
-
-    setBusyId(order._id);
-
-    try {
-      await api.patch(`/admin/orders/${order._id}/status`, {
-        status: nextStatus,
-      });
-      toast.success(`${order.orderNumber} moved to ${nextStatus}.`);
-      setOrders((prev) =>
-        prev.map((item) =>
-          item._id === order._id ? { ...item, status: nextStatus } : item
-        )
-      );
-      const { data } = await api.get("/admin/ops/analytics");
-      setAnalytics(data?.analytics || null);
-    } catch (err) {
-      toast.error(
-        getApiErrorMessage(err, "Could not update the order status.")
-      );
-    } finally {
-      setBusyId("");
-    }
-  };
-
-  const handleStockSave = async (item) => {
-    const draft = stockDrafts[item.id];
-    const nextStock = Number(draft);
-
-    if (
-      draft === undefined ||
-      draft === "" ||
-      !Number.isInteger(nextStock) ||
-      nextStock < 0
-    ) {
-      toast.error("Stock must be a whole number of 0 or more.");
-      return;
-    }
-
-    if (nextStock === item.stock) {
-      return;
-    }
-
-    setBusyId(item.id);
-
-    try {
-      const { data } = await api.patch(`/admin/inventory/${item.id}`, {
-        stock: nextStock,
-      });
-      const updated = data?.item;
-      if (updated) {
-        setInventory((prev) =>
-          prev.map((entry) => (entry.id === updated.id ? updated : entry))
-        );
-        setStockDrafts((prev) => ({ ...prev, [item.id]: String(updated.stock) }));
-      }
-      toast.success(`${item.name} stock set to ${nextStock}.`);
-      const { data: inventoryData } = await api.get("/admin/inventory");
-      setInventory(
-        Array.isArray(inventoryData?.items) ? inventoryData.items : []
-      );
-      setInventorySummary(inventoryData?.summary || null);
-      const { data: analyticsData } = await api.get("/admin/ops/analytics");
-      setAnalytics(analyticsData?.analytics || null);
-    } catch (err) {
-      toast.error(getApiErrorMessage(err, "Could not update stock."));
-    } finally {
-      setBusyId("");
-    }
-  };
-
-  const handleToggleAvailable = async (item) => {
-    if (busyId) {
-      return;
-    }
-
-    setBusyId(item.id);
-
-    try {
-      const { data } = await api.patch(`/admin/inventory/${item.id}`, {
-        available: !item.available,
-      });
-      const updated = data?.item;
-      if (updated) {
-        setInventory((prev) =>
-          prev.map((entry) => (entry.id === updated.id ? updated : entry))
-        );
-      }
-      toast.success(
-        `${item.name} is now ${updated?.available ? "available" : "unavailable"}.`
-      );
-    } catch (err) {
-      toast.error(
-        getApiErrorMessage(err, "Could not update availability.")
-      );
-    } finally {
-      setBusyId("");
-    }
-  };
+  }, [socket, refreshOverview, fetchOrders]);
 
   const handleSignOut = () => {
     logout();
-    toast.success("Signed out of the admin console.");
     navigate("/admin/login", { replace: true });
   };
 
-  const insights = [
-    {
-      label: "Order Received",
-      value: analytics?.ordersByStatus?.orderReceived ?? 0,
-    },
-    {
-      label: "In Kitchen",
-      value: analytics?.ordersByStatus?.inKitchen ?? 0,
-    },
-    {
-      label: "Sent to Delivery",
-      value: analytics?.ordersByStatus?.sentToDelivery ?? 0,
-    },
-  ];
+  const lowStockCount = analytics?.lowStockCount ?? 0;
+  const outOfStockCount = analytics?.outOfStockCount ?? 0;
+  const attentionCount = lowStockCount + outOfStockCount;
+  const activeKitchenCount =
+    (analytics?.ordersByStatus?.orderReceived ?? 0) +
+    (analytics?.ordersByStatus?.inKitchen ?? 0);
+
+  const renderTabCount = (tabId) => {
+    if (tabId === "inventory" && lowStockCount > 0) {
+      return (
+        <span className="ml-auto rounded-full bg-terracotta px-2 py-0.5 font-sans text-[10px] font-semibold tabular-nums text-white">
+          {lowStockCount}
+        </span>
+      );
+    }
+    if (tabId === "orders" && activeKitchenCount > 0) {
+      return (
+        <span className="ml-auto rounded-full bg-white/10 px-2 py-0.5 font-sans text-[10px] font-semibold tabular-nums text-white/80">
+          {activeKitchenCount}
+        </span>
+      );
+    }
+    return null;
+  };
 
   return (
-    <div className="bg-cream">
-      <div className="container-editorial py-8 sm:py-10">
-        {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="min-h-screen bg-cream font-sans text-charcoal">
+      {/* Mobile overlay */}
+      {mobileOpen ? (
+        <div
+          className="fixed inset-0 z-40 bg-charcoal/60 lg:hidden"
+          aria-hidden="true"
+          onClick={() => setMobileOpen(false)}
+        />
+      ) : null}
+
+      {/* Sidebar */}
+      <aside
+        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-charcoal text-white transition-transform duration-200 lg:translate-x-0 ${
+          mobileOpen ? "translate-x-0" : "-translate-x-full"
+        }`}
+        aria-label="Admin sidebar"
+      >
+        <div className="flex items-start justify-between gap-3 px-5 pb-5 pt-6">
           <div>
-            <p className="eyebrow">Admin Console</p>
-            <h1 className="mt-2 font-serif text-3xl font-bold uppercase tracking-tight text-charcoal sm:text-4xl">
-              Operations Dashboard
-            </h1>
-            <p className="mt-2 text-sm text-charcoal/60">
-              Signed in as{" "}
-              <span className="font-medium text-charcoal">
-                {user?.name || "Admin"}
-              </span>
-              {user?.email ? ` (${user.email})` : ""}
+            <BrandLogo className="!text-white text-2xl" />
+            <p className="mt-1.5 text-[10px] font-semibold uppercase tracking-[0.28em] text-terracotta">
+              Ops Console
             </p>
           </div>
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close admin navigation"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-white/60 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-terracotta/50 lg:hidden"
+          >
+            <X className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={() => loadAll({ silent: true })}
-              disabled={refreshing}
-              className="btn-outline h-10 px-4 py-0 text-[11px]"
+        <div className="mx-5 h-px bg-white/10" aria-hidden="true" />
+
+        <nav
+          className="mt-4 flex-1 space-y-1 overflow-y-auto px-3"
+          aria-label="Admin sections"
+        >
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => goToTab(tab.id)}
+                aria-current={active ? "page" : undefined}
+                className={`flex w-full items-center gap-3 rounded-md border-l-2 px-3 py-2.5 text-left text-sm font-medium transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-terracotta/50 ${
+                  active
+                    ? "border-terracotta bg-terracotta/15 text-white"
+                    : "border-transparent text-white/60 hover:bg-white/5 hover:text-white"
+                }`}
+              >
+                <Icon
+                  className={`h-4 w-4 shrink-0 ${
+                    active ? "text-terracotta" : "text-white/50"
+                  }`}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{tab.label}</span>
+                {renderTabCount(tab.id)}
+              </button>
+            );
+          })}
+
+          <div className="mx-2 my-3 h-px bg-white/10" aria-hidden="true" />
+
+          <div className="px-3 py-1.5">
+            <div className="flex items-center gap-2 text-xs">
+              <span
+                className={`h-2 w-2 rounded-full ${
+                  connected ? "animate-pulse bg-basil" : "bg-white/30"
+                }`}
+                aria-hidden="true"
+              />
+              <span
+                className={
+                  connected
+                    ? "font-medium text-white/80"
+                    : "text-white/45"
+                }
+              >
+                {connected ? "Live Ops" : "Reconnecting..."}
+              </span>
+            </div>
+          </div>
+        </nav>
+
+        <div className="border-t border-white/10 px-5 py-4">
+          <div className="flex items-center gap-2.5">
+            <span
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-terracotta/20 font-serif text-sm font-semibold text-terracotta"
+              aria-hidden="true"
             >
-              <RefreshCw
-                className={`h-3.5 w-3.5 ${refreshing ? "animate-spin" : ""}`}
+              {(user?.name || "A").trim().charAt(0).toUpperCase()}
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-sm font-medium text-white">
+                {user?.name || "Administrator"}
+              </p>
+              <p className="truncate text-[11px] text-white/45">
+                {user?.email || ""}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3.5 flex flex-col gap-1">
+            <Link
+              to="/"
+              className="inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-xs font-medium text-white/65 transition-colors hover:bg-white/5 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-terracotta/50"
+            >
+              <Store
+                className="h-3.5 w-3.5"
                 strokeWidth={1.75}
                 aria-hidden="true"
               />
-              Refresh
-            </button>
-            <Link to="/" className="btn-outline h-10 px-4 py-0 text-[11px]">
-              View Store
+              View Storefront
             </Link>
             <button
               type="button"
               onClick={handleSignOut}
-              className="btn-dark h-10 px-4 py-0 text-[11px]"
+              className="inline-flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-xs font-medium text-white/65 transition-colors hover:bg-white/5 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-terracotta/50"
             >
-              <LogOut className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <LogOut
+                className="h-3.5 w-3.5"
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
               Sign Out
             </button>
           </div>
         </div>
+      </aside>
 
-        {error ? (
-          <div className="mt-6 rounded-md border border-terracotta/25 bg-terracotta/5 px-4 py-5 text-center">
-            <p className="text-sm text-terracotta">{error}</p>
-            <button
-              type="button"
-              onClick={() => loadAll()}
-              className="btn-outline mt-3 h-9 px-4 py-0 text-[11px]"
-            >
-              Try Again
-            </button>
+      <div className="flex min-h-screen flex-col lg:pl-64">
+        {/* Mobile charcoal top bar */}
+        <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-3 border-b border-white/10 bg-charcoal px-4 text-white lg:hidden">
+          <button
+            type="button"
+            onClick={() => setMobileOpen(true)}
+            aria-label="Open admin navigation"
+            className="inline-flex h-10 w-10 items-center justify-center rounded-md text-white/80 transition-colors hover:bg-white/10 hover:text-white focus:outline-none focus-visible:ring-2 focus-visible:ring-terracotta/50"
+          >
+            <Menu className="h-5 w-5" strokeWidth={1.75} aria-hidden="true" />
+          </button>
+
+          <div className="flex flex-col items-center leading-none">
+            <BrandLogo className="!text-white text-xl" />
+            <span className="mt-1 text-[9px] font-semibold uppercase tracking-[0.24em] text-terracotta">
+              Ops Console
+            </span>
           </div>
-        ) : null}
 
-        {loading ? (
-          <div className="mt-8 space-y-4">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              {[0, 1, 2, 3].map((item) => (
-                <div
-                  key={item}
-                  className="h-28 animate-pulse rounded-lg border border-warmBorder bg-white"
+          <span
+            className={`inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-white/5 px-2.5 py-1 text-[10px] font-medium ${
+              connected ? "text-basil" : "text-white/50"
+            }`}
+          >
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                connected ? "bg-basil" : "bg-white/30"
+              }`}
+              aria-hidden="true"
+            />
+            {connected ? "Live Ops" : "Reconnecting..."}
+          </span>
+        </header>
+
+        {/* Workspace top bar */}
+        <header className="border-b border-warmBorder bg-cream/95 backdrop-blur lg:sticky lg:top-0 lg:z-20">
+          <div className="mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-4 sm:px-6 lg:px-8">
+            <div className="min-w-0">
+              <h1 className="font-serif text-2xl font-semibold leading-tight text-charcoal">
+                {activeTabMeta.heading}
+              </h1>
+              <p className="mt-1 text-xs text-charcoal/55">
+                {activeTabMeta.subtitle}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {attentionCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    goToTab("inventory", {
+                      status: lowStockCount > 0 ? "low" : "out",
+                    })
+                  }
+                  title={`${lowStockCount} low · ${outOfStockCount} out of stock`}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-full border border-terracotta/30 bg-terracotta/10 px-3 text-[11px] font-semibold text-terracotta transition-colors hover:border-terracotta hover:bg-terracotta/15 focus:outline-none focus-visible:ring-2 focus-visible:ring-terracotta/40"
+                >
+                  <AlertTriangle
+                    className="h-3.5 w-3.5"
+                    strokeWidth={2}
+                    aria-hidden="true"
+                  />
+                  Low Stock
+                  <span className="rounded-full bg-terracotta px-1.5 py-0.5 font-sans text-[10px] font-semibold tabular-nums text-white">
+                    {attentionCount}
+                  </span>
+                </button>
+              ) : null}
+
+              <button
+                type="button"
+                onClick={handleRefresh}
+                disabled={refreshing}
+                className="btn-outline h-9 px-3.5 py-0 text-[11px]"
+              >
+                <RefreshCw
+                  className={`h-3.5 w-3.5 ${
+                    refreshing ? "animate-spin" : ""
+                  }`}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
                 />
-              ))}
+                Refresh
+              </button>
             </div>
-            <div className="h-72 animate-pulse rounded-lg border border-warmBorder bg-white" />
           </div>
-        ) : (
-          <>
-            {/* Stats */}
-            <div className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <StatCard
-                label="Total Orders"
-                value={analytics?.totalOrders ?? 0}
-                hint={`Orders today: ${analytics?.ordersToday ?? 0}`}
-              />
-              <StatCard
-                label="Paid Revenue"
-                value={formatLKR(analytics?.revenue ?? 0)}
-                hint={`Today: ${formatLKR(analytics?.revenueToday ?? 0)}`}
-              />
-              <StatCard
-                label="In Kitchen"
-                value={analytics?.ordersByStatus?.inKitchen ?? 0}
-                hint={`${analytics?.ordersByStatus?.orderReceived ?? 0} waiting to start`}
-              />
-              <StatCard
-                label="Stock Alerts"
-                value={(analytics?.lowStockCount ?? 0) + (analytics?.outOfStockCount ?? 0)}
-                hint={`${analytics?.lowStockCount ?? 0} low · ${analytics?.outOfStockCount ?? 0} out of stock`}
-              />
-            </div>
+        </header>
 
-            {/* Tabs */}
+        {/* Workspace content */}
+        <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {overviewError ? (
             <div
-              className="mt-8 flex flex-wrap items-center gap-2"
-              role="tablist"
-              aria-label="Admin sections"
+              role="alert"
+              className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-sm border border-terracotta/25 bg-terracotta/5 px-4 py-3 text-sm text-terracotta"
             >
-              {TABS.map((item) => {
-                const Icon = item.icon;
-                const active = tab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    role="tab"
-                    aria-selected={active}
-                    onClick={() => setTab(item.id)}
-                    className={`inline-flex items-center gap-2 rounded-full px-4 py-2 text-xs font-semibold transition-colors duration-200 ${
-                      active
-                        ? "bg-charcoal text-white"
-                        : "border border-warmBorder bg-white text-charcoal/70 hover:border-charcoal hover:text-charcoal"
-                    }`}
-                  >
-                    <Icon className="h-4 w-4" strokeWidth={1.75} aria-hidden="true" />
-                    {item.label}
-                  </button>
-                );
-              })}
+              <span>{overviewError}</span>
+              <button
+                type="button"
+                onClick={() => refreshOverview()}
+                className="btn-outline h-8 px-3 py-0 text-[10px]"
+              >
+                Try Again
+              </button>
             </div>
+          ) : null}
 
-            {/* Overview */}
-            {tab === "overview" ? (
-              <div className="mt-5 grid items-start gap-5 lg:grid-cols-2">
-                <section className="rounded-lg border border-warmBorder bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between gap-3">
-                    <h2 className="font-serif text-xl font-semibold text-charcoal">
-                      Recent Orders
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setTab("orders")}
-                      className="text-[11px] font-semibold uppercase tracking-[0.14em] text-terracotta transition-colors hover:text-terracottaDark"
-                    >
-                      View All Orders
-                    </button>
-                  </div>
+          {activeTab === "overview" ? (
+            <AdminOverviewTab
+              analytics={analytics}
+              loading={overviewLoading}
+              cronActive={cronActive}
+              settings={settings}
+              logs={logs}
+              onJumpToOrders={(status) => {
+                if (status && ORDER_STAGES.includes(status)) {
+                  goToTab("orders", { orderStatus: status });
+                } else {
+                  goToTab("orders");
+                }
+              }}
+              onJumpToInventoryLow={() =>
+                goToTab("inventory", { status: "low" })
+              }
+              onJumpToAlerts={() => goToTab("alerts")}
+            />
+          ) : null}
 
-                  {(analytics?.recentOrders || []).length === 0 ? (
-                    <p className="mt-4 text-sm text-charcoal/55">
-                      No orders yet. New orders will appear here.
-                    </p>
-                  ) : (
-                    <ul className="mt-3 divide-y divide-warmBorder">
-                      {analytics.recentOrders.map((order) => {
-                        const paymentMeta = getPaymentMeta(order.payment?.status);
-                        return (
-                          <li key={order._id} className="py-3">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <p className="text-sm font-semibold text-charcoal">
-                                  {order.orderNumber}
-                                  <span className="ml-2 font-normal text-charcoal/55">
-                                    {order.user?.name || "Customer"}
-                                  </span>
-                                </p>
-                                <p className="mt-0.5 text-xs text-charcoal/50">
-                                  {formatDateTime(order.createdAt)} · {order.status}
-                                </p>
-                              </div>
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] ${paymentMeta.className}`}
-                                >
-                                  {paymentMeta.label}
-                                </span>
-                                <span className="text-sm font-semibold text-charcoal">
-                                  {formatLKR(order.totalAmount)}
-                                </span>
-                              </div>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </section>
+          {activeTab === "inventory" ? (
+            <AdminInventoryTab
+              initialStatus={inventoryStatusParam}
+              jumpNonce={jumpNonce}
+              refreshNonce={refreshNonce}
+              onOverviewChanged={() => refreshOverview({ silent: true })}
+            />
+          ) : null}
 
-                <div className="space-y-5">
-                  <section className="rounded-lg border border-warmBorder bg-white p-5 shadow-sm">
-                    <h2 className="font-serif text-xl font-semibold text-charcoal">
-                      Kitchen Pipeline
-                    </h2>
-                    <dl className="mt-3 grid grid-cols-3 gap-3">
-                      {insights.map((row) => (
-                        <div
-                          key={row.label}
-                          className="rounded-md border border-warmBorder bg-cream/70 px-3 py-3 text-center"
-                        >
-                          <dt className="text-[10px] font-semibold uppercase tracking-[0.12em] text-charcoal/55">
-                            {row.label}
-                          </dt>
-                          <dd className="mt-1 text-2xl font-semibold text-charcoal">
-                            {row.value}
-                          </dd>
-                        </div>
-                      ))}
-                    </dl>
-                  </section>
+          {activeTab === "orders" ? (
+            <AdminOrdersTab
+              orders={orders}
+              counts={orderCounts}
+              loading={ordersLoading}
+              error={ordersError}
+              filters={orderFilters}
+              onFiltersChange={setOrderFilters}
+              onStatusUpdate={handleStatusUpdate}
+              onRefreshOrders={() =>
+                fetchOrders(orderFiltersRef.current)
+              }
+            />
+          ) : null}
 
-                  <section className="rounded-lg border border-warmBorder bg-white p-5 shadow-sm">
-                    <h2 className="flex items-center gap-2 font-serif text-xl font-semibold text-charcoal">
-                      <AlertTriangle
-                        className="h-[18px] w-[18px] text-terracotta"
-                        strokeWidth={1.75}
-                        aria-hidden="true"
-                      />
-                      Stock Watch
-                    </h2>
-
-                    {(analytics?.outOfStockItems || []).length === 0 &&
-                    (analytics?.lowStockItems || []).length === 0 ? (
-                      <p className="mt-3 text-sm text-charcoal/55">
-                        Every ingredient is above its low-stock threshold.
-                      </p>
-                    ) : (
-                      <ul className="mt-3 space-y-2">
-                        {(analytics?.outOfStockItems || []).map((item) => (
-                          <li
-                            key={`out-${item.id}`}
-                            className="flex items-center justify-between gap-3 rounded-md border border-terracotta/25 bg-terracotta/5 px-3 py-2 text-sm"
-                          >
-                            <span className="font-medium text-charcoal">
-                              {item.name}
-                              <span className="ml-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-terracotta">
-                                Out of Stock
-                              </span>
-                            </span>
-                            <span className="text-xs text-charcoal/60">
-                              0 / {item.threshold}
-                            </span>
-                          </li>
-                        ))}
-                        {(analytics?.lowStockItems || []).map((item) => (
-                          <li
-                            key={`low-${item.id}`}
-                            className="flex items-center justify-between gap-3 rounded-md border border-amber-300/60 bg-amber-50 px-3 py-2 text-sm"
-                          >
-                            <span className="font-medium text-charcoal">
-                              {item.name}
-                              <span className="ml-2 text-[10px] font-semibold uppercase tracking-[0.12em] text-amber-800">
-                                Low Stock
-                              </span>
-                            </span>
-                            <span className="text-xs text-charcoal/60">
-                              {item.stock} / {item.threshold}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
-                  </section>
-
-                  {(analytics?.topItems || []).length > 0 ? (
-                    <section className="rounded-lg border border-warmBorder bg-white p-5 shadow-sm">
-                      <h2 className="font-serif text-xl font-semibold text-charcoal">
-                        Top Sellers
-                      </h2>
-                      <ul className="mt-3 space-y-2 text-sm">
-                        {analytics.topItems.map((item) => (
-                          <li
-                            key={`${item.name}-${item.size}`}
-                            className="flex items-center justify-between gap-3"
-                          >
-                            <span className="text-charcoal/75">
-                              {item.name}{" "}
-                              <span className="text-charcoal/45">· {item.size}</span>
-                            </span>
-                            <span className="text-xs text-charcoal/60">
-                              {item.qtySold} sold · {formatLKR(item.revenue)}
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  ) : null}
-                </div>
-              </div>
-            ) : null}
-
-            {/* Orders */}
-            {tab === "orders" ? (
-              <div className="mt-5">
-                <div className="flex flex-wrap items-center gap-2">
-                  {ORDER_FILTERS.map((filter) => (
-                    <button
-                      key={filter}
-                      type="button"
-                      onClick={() => applyOrderFilter(filter)}
-                      aria-pressed={orderFilter === filter}
-                      className={pillClass(orderFilter === filter)}
-                    >
-                      {filter}
-                      {filter === "Order Received" && orderCounts
-                        ? ` (${orderCounts.orderReceived})`
-                        : ""}
-                      {filter === "In Kitchen" && orderCounts
-                        ? ` (${orderCounts.inKitchen})`
-                        : ""}
-                      {filter === "Sent to Delivery" && orderCounts
-                        ? ` (${orderCounts.sentToDelivery})`
-                        : ""}
-                    </button>
-                  ))}
-                </div>
-
-                {orders.length === 0 ? (
-                  <p className="mt-6 rounded-lg border border-warmBorder bg-white px-6 py-10 text-center text-sm text-charcoal/55">
-                    No orders match this filter.
-                  </p>
-                ) : (
-                  <div className="mt-4 space-y-4">
-                    {orders.map((order) => {
-                      const paymentMeta = getPaymentMeta(order.payment?.status);
-                      const paid = order.payment?.status === "paid";
-                      return (
-                        <article
-                          key={order._id}
-                          className="rounded-lg border border-warmBorder bg-white p-5 shadow-sm"
-                        >
-                          <div className="flex flex-wrap items-start justify-between gap-3">
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <h3 className="font-serif text-xl font-semibold text-charcoal">
-                                  {order.orderNumber}
-                                </h3>
-                                <span
-                                  className={`rounded-full border px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-[0.12em] ${paymentMeta.className}`}
-                                >
-                                  {paymentMeta.label}
-                                </span>
-                              </div>
-                              <p className="mt-1 text-xs text-charcoal/55">
-                                {formatDateTime(order.createdAt)}
-                                {order.payment?.method
-                                  ? ` · ${order.payment.method}`
-                                  : ""}
-                              </p>
-                            </div>
-                            <p className="text-lg font-semibold text-charcoal">
-                              {formatLKR(order.totalAmount)}
-                            </p>
-                          </div>
-
-                          <div className="mt-4 grid gap-4 lg:grid-cols-[1fr_260px]">
-                            <div>
-                              <ul className="divide-y divide-warmBorder border-y border-warmBorder">
-                                {order.items.map((item, index) => (
-                                  <li
-                                    key={`${order._id}-${index}`}
-                                    className="flex items-start justify-between gap-3 py-2 text-sm"
-                                  >
-                                    <span className="text-charcoal/80">
-                                      <span className="font-medium text-charcoal">
-                                        {item.name}
-                                      </span>{" "}
-                                      · {item.size} · Qty {item.qty}
-                                    </span>
-                                    <span className="shrink-0 text-charcoal/75">
-                                      {formatLKR(item.unitPrice * item.qty)}
-                                    </span>
-                                  </li>
-                                ))}
-                              </ul>
-                              <div className="mt-3 text-xs leading-relaxed text-charcoal/60">
-                                <p>
-                                  <span className="font-semibold text-charcoal/75">
-                                    {order.deliveryAddress?.fullName}
-                                  </span>{" "}
-                                  · {order.deliveryAddress?.phone}
-                                  {order.user?.email
-                                    ? ` · ${order.user.email}`
-                                    : ""}
-                                </p>
-                                <p>
-                                  {order.deliveryAddress?.street},{" "}
-                                  {order.deliveryAddress?.city}{" "}
-                                  {order.deliveryAddress?.postalCode}
-                                </p>
-                                {order.deliveryAddress?.notes ? (
-                                  <p>Note: {order.deliveryAddress.notes}</p>
-                                ) : null}
-                              </div>
-                            </div>
-
-                            <div className="rounded-md border border-warmBorder bg-cream/60 p-3.5">
-                              <label
-                                htmlFor={`status-${order._id}`}
-                                className="field-label"
-                              >
-                                Kitchen Status
-                              </label>
-                              <select
-                                id={`status-${order._id}`}
-                                value={order.status}
-                                onChange={(event) =>
-                                  handleStatusChange(order, event.target.value)
-                                }
-                                disabled={!paid || busyId === order._id}
-                                className="field-input py-2.5 text-sm disabled:cursor-not-allowed disabled:bg-cream disabled:text-charcoal/50"
-                              >
-                                {ORDER_STATUSES.map((status) => (
-                                  <option key={status} value={status}>
-                                    {status}
-                                  </option>
-                                ))}
-                              </select>
-                              <p className="mt-2 text-[11px] leading-relaxed text-charcoal/50">
-                                {paid
-                                  ? "Changes reach the customer tracker instantly."
-                                  : "Status changes unlock after the payment is confirmed."}
-                              </p>
-                            </div>
-                          </div>
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            ) : null}
-
-            {/* Inventory */}
-            {tab === "inventory" ? (
-              <div className="mt-5">
-                <div className="flex flex-wrap items-center gap-2 text-xs text-charcoal/65">
-                  <span className="rounded-full border border-warmBorder bg-white px-3 py-1.5">
-                    Total: <span className="font-semibold text-charcoal">{inventorySummary?.totalItems ?? inventory.length}</span>
-                  </span>
-                  <span className="rounded-full border border-basil/30 bg-basil/10 px-3 py-1.5 text-basil">
-                    In Stock: <span className="font-semibold">{inventorySummary?.inStockCount ?? 0}</span>
-                  </span>
-                  <span className="rounded-full border border-amber-300/70 bg-amber-50 px-3 py-1.5 text-amber-800">
-                    Low Stock: <span className="font-semibold">{inventorySummary?.lowStockCount ?? 0}</span>
-                  </span>
-                  <span className="rounded-full border border-terracotta/30 bg-terracotta/10 px-3 py-1.5 text-terracotta">
-                    Out of Stock: <span className="font-semibold">{inventorySummary?.outOfStockCount ?? 0}</span>
-                  </span>
-                </div>
-
-                <div className="mt-4 space-y-3">
-                  {inventory.map((item) => {
-                    const draft = stockDrafts[item.id] ?? String(item.stock);
-                    const stockDirty = draft !== String(item.stock);
-                    const busy = busyId === item.id;
-                    return (
-                      <div
-                        key={item.id}
-                        className="rounded-lg border border-warmBorder bg-white p-4 shadow-sm"
-                      >
-                        <div className="flex flex-wrap items-center justify-between gap-4">
-                          <div className="min-w-[180px] flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <h3 className="text-sm font-semibold text-charcoal">
-                                {item.name}
-                              </h3>
-                              <span className="rounded-full border border-warmBorder bg-cream px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] text-charcoal/60">
-                                {item.category}
-                              </span>
-                              <span
-                                className={`rounded-full border px-2 py-0.5 text-[10px] font-semibold uppercase tracking-[0.1em] ${STOCK_BADGE[item.status] || STOCK_BADGE["In Stock"]}`}
-                              >
-                                {item.status}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-xs text-charcoal/55">
-                              {formatLKR(item.price)} · Stock {item.stock} · Low-stock
-                              threshold {item.lowStockThreshold}
-                            </p>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-2">
-                            <label htmlFor={`stock-${item.id}`} className="sr-only">
-                              Stock for {item.name}
-                            </label>
-                            <input
-                              id={`stock-${item.id}`}
-                              type="number"
-                              min="0"
-                              step="1"
-                              value={draft}
-                              onChange={(event) =>
-                                setStockDrafts((prev) => ({
-                                  ...prev,
-                                  [item.id]: event.target.value,
-                                }))
-                              }
-                              className="field-input h-10 w-24 py-0 text-sm"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleStockSave(item)}
-                              disabled={!stockDirty || busy}
-                              className="btn-primary h-10 px-4 py-0 text-[11px]"
-                            >
-                              {busy ? "Saving..." : "Save Stock"}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleToggleAvailable(item)}
-                              disabled={busy}
-                              className={`btn-outline h-10 px-4 py-0 text-[11px] ${
-                                item.available ? "" : "border-terracotta/40 text-terracotta"
-                              }`}
-                            >
-                              {item.available ? "Available" : "Unavailable"}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ) : null}
-          </>
-        )}
+          {activeTab === "alerts" ? (
+            <AdminAlertsTab
+              settings={settings}
+              logs={logs}
+              lowStockItems={alertLowStockItems}
+              loading={overviewLoading}
+              cronActive={cronActive}
+              onRefreshData={() => refreshOverview({ silent: true })}
+              onSettingsUpdated={(nextSettings) =>
+                setSettings(nextSettings)
+              }
+              onJumpToInventory={() =>
+                goToTab("inventory", { status: "low" })
+              }
+            />
+          ) : null}
+        </main>
       </div>
     </div>
   );
